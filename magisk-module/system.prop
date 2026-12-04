@@ -1,0 +1,3 @@
+persist.jio.hdmi.cec.enable=true
+persist.vendor.media.bootvideo=0
+persist.sys.bootvideo=0

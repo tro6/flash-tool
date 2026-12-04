@@ -1,0 +1,7 @@
+# This empty .replace file tells Magisk's overlayfs to present an empty
+# directory at /system/priv-app/JioSTBInactivityTimer/, effectively hiding
+# the system APK without modifying the read-only system partition.
+#
+# Effect: com.jiostb.inactivitytimer cannot be loaded by the system on boot.
+# Combined with `pm disable-user --user 0 com.jiostb.inactivitytimer`,
+# the inactivity overlay is completely neutralized.

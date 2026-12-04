@@ -1,0 +1,14 @@
+# Downloaded / built payloads — the menu fetches these on demand into tools/
+# (see ensure_asset in scripts/jio_stb_menu.sh). No checksum is stored here.
+tools/*.apk
+tools/*.apkm
+tools/*.zip
+tools/*.part
+
+# jio-fixes.zip is built from magisk-module/ by the menu (ensure_jio_fixes_zip)
+tools/jio-fixes.zip
+
+# Local state
+logs/
+backups/
+backup_*/
