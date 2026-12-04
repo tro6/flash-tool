@@ -268,15 +268,16 @@ CRITICAL_PKGS=(
     com.jio.tvsettings.overlay
 )
 
-# Curated apps from the STB-Comprehensive-Guide reference kit: package|file|name
+# Curated apps: package|file|name
+# file "playstore" opens that package on the TV Play Store instead of sideloading.
 CURATED_APPS=(
     "ca.dstudio.atvlauncher.pro|atv_launcher_pro.apk|ATV Launcher Pro"
     "org.smarttube.stable|smarttube_stable.apk|SmartTube"
-    "com.spotify.tv.android|SpotifyPlus-TV.apk|Spotify TV"
+    "com.spotify.tv.android|playstore|Spotify"
     "com.aurora.store|aurora_store.apk|Aurora Store"
     "com.tcl.browser|browsehere.apk|BrowseHere"
     "com.nuvio.tv|nuvio_tv.apk|Nuvio TV"
-    "com.neilturner.aerialviews|aerial-views-1.8.6.apk|Aerial Views"
+    "com.neilturner.aerialviews|playstore|Aerial Views"
 )
 
 # Aggressive debloat profile from the reference kit (one_click_setup.ps1).
@@ -963,8 +964,8 @@ find_tool() { find "$TOOLS_DIR" -maxdepth 1 -iname "$1" 2>/dev/null | head -n 1;
 # Release-hosted assets
 # The big APKs/zips are not committed. A step downloads a file only at the
 # moment it is about to install it, into tools/, and reuses a non-empty local
-# copy after that. No checksum is computed. Files that are not on the release
-# (Spotify, Aerial Views, …) are never requested.
+# copy after that. No checksum is computed. Spotify and Aerial Views are
+# installed from the Play Store on the TV, not from this release.
 # Override the mirror with ASSET_BASE_URL=... if needed.
 # -----------------------------------------------------------------------------
 ASSET_BASE_URL="${ASSET_BASE_URL:-https://github.com/tro6/flash-tool/releases/download/v1.0.0}"
@@ -2842,11 +2843,37 @@ require_reference() {
     return 1
 }
 
+offer_play_store_app() { # offer_play_store_app <pkg> <label>
+    local pkg="$1" name="$2"
+    if pkg_installed "$pkg"; then
+        ok "$name already installed"
+        return 0
+    fi
+    if ! yn "  Open $name in the Play Store on the TV? [Y/n]: " 'Y'; then
+        info "Skipped $name."
+        return 0
+    fi
+    info "Opening $name in the Play Store..."
+    adb_t shell "am start -a android.intent.action.VIEW -d 'market://details?id=$pkg'" >/dev/null 2>&1 || true
+    read -r -p "Install $name on the TV, then press Enter to continue... " _ || true
+    if pkg_installed "$pkg"; then
+        ok "$name installed."
+    else
+        warn "$name is still not installed."
+    fi
+    return 0
+}
+
 install_curated_apps() {
     local entry pkg file name src
     say "Each missing app is offered on its own. Nothing is downloaded until you say yes."
+    say "Spotify and Aerial Views open in the Play Store on the TV."
     for entry in "${CURATED_APPS[@]}"; do
         IFS='|' read -r pkg file name <<<"$entry"
+        if [ "$file" = "playstore" ]; then
+            offer_play_store_app "$pkg" "$name"
+            continue
+        fi
         if pkg_installed "$pkg"; then
             ok "$name already installed"
             continue
@@ -3361,6 +3388,128 @@ guided_run() {
 # =============================================================================
 # CONFIGURE REMOTE KEYS
 #==============================================================================
+# TV Keys (io.github.urtuba.tvkeys) copies its daemon to this path the first
+# time the app runs. `tvkeys learn` prints the code and name of each key press.
+TVKEYS_PKG="io.github.urtuba.tvkeys"
+TVKEYS_BIN="/data/local/tmp/tvkeys/tvkeys"
+TVKEYS_REMOTE_CONF="/data/local/tmp/tvkeys/keys.conf"
+
+tvkeys_bin_ready() {
+    adb_t shell "[ -x $TVKEYS_BIN ]" >/dev/null 2>&1
+}
+
+deploy_tvkeys_binary() { # copy libtvkeys.so out of the APK when the app has not
+    local apk abi lib tmp
+    apk="$(find_tool tvkeys.apk)"
+    [ -z "$apk" ] && apk="$TOOLS_DIR/tvkeys.apk"
+    if [ ! -f "$apk" ]; then
+        err "tvkeys.apk is not in tools/."
+        return 1
+    fi
+    abi="$(adb_t shell getprop ro.product.cpu.abi 2>/dev/null | tr -d '\r\n')"
+    case "$abi" in
+        arm64*) lib="lib/arm64-v8a/libtvkeys.so" ;;
+        *) lib="lib/armeabi-v7a/libtvkeys.so" ;;
+    esac
+    tmp="$TMPDIR_LOCAL/tvkeys"
+    rm -f "$tmp" 2>/dev/null || true
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -p "$apk" "$lib" >"$tmp" 2>/dev/null || true
+    elif resolve_python; then
+        "$PYTHON" -c 'import sys, zipfile
+apk, member, out = sys.argv[1], sys.argv[2], sys.argv[3]
+with zipfile.ZipFile(apk) as z, open(out, "wb") as f:
+    f.write(z.read(member))' "$(native_path "$apk")" "$lib" "$(native_path "$tmp")" 2>/dev/null || true
+    else
+        err "Need unzip or Python 3 to extract the TV Keys daemon."
+        return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+        err "Could not extract $lib from tvkeys.apk."
+        return 1
+    fi
+    adb_t shell "mkdir -p /data/local/tmp/tvkeys" >/dev/null 2>&1
+    push_file "$tmp" "$TVKEYS_BIN" || return 1
+    adb_t shell "chmod 755 $TVKEYS_BIN" >/dev/null 2>&1
+    return 0
+}
+
+ensure_tvkeys() {
+    install_apk_if_needed "$TVKEYS_PKG" "tvkeys.apk" "TV Keys" || return 1
+    if tvkeys_bin_ready; then
+        ok "TV Keys daemon is already on the box."
+        return 0
+    fi
+    info "Opening TV Keys so it can copy its daemon..."
+    adb_t shell "am start -n ${TVKEYS_PKG}/.MainActivity" >/dev/null 2>&1 || true
+    warn "If the TV asks to allow a debugging connection, tick Always allow and confirm."
+    local i
+    for i in 1 2 3 4 5; do
+        tvkeys_bin_ready && break
+        sleep 2
+    done
+    if ! tvkeys_bin_ready; then
+        read -r -p "Allow the prompt on the TV if it is showing, then press Enter... " _ || true
+        sleep 2
+    fi
+    if tvkeys_bin_ready; then
+        ok "TV Keys daemon is ready."
+        return 0
+    fi
+    info "The app has not copied the daemon yet — pushing it from the APK."
+    deploy_tvkeys_binary || return 1
+    ok "TV Keys daemon is at $TVKEYS_BIN."
+    return 0
+}
+
+push_keys_conf() { # push_keys_conf <local keys.conf>
+    local src="$1" tmp
+    tmp="$TMPDIR_LOCAL/keys.conf"
+    tr -d '\r' <"$src" >"$tmp" || return 1
+    adb_t shell "mkdir -p /data/local/tmp/tvkeys" >/dev/null 2>&1
+    info "Pushing keys.conf -> $TVKEYS_REMOTE_CONF ..."
+    push_file "$tmp" "$TVKEYS_REMOTE_CONF" || return 1
+    info "Starting TV Keys..."
+    adb_t shell "$TVKEYS_BIN start" 2>&1 | tr -d '\r' | tee_log | tail -n 4 || true
+    ok "Pushed keys.conf to $TVKEYS_REMOTE_CONF."
+    return 0
+}
+
+edit_keys_conf() { # edit_keys_conf <path>
+    local conf_file="$1"
+    info "Left side is the key name (from learn). Right side is app:<package> or a shell command."
+    info "Opening keys.conf..."
+    if command -v notepad.exe >/dev/null 2>&1; then
+        notepad.exe "$(native_path "$conf_file")"
+    elif [ -n "${EDITOR:-}" ]; then
+        "$EDITOR" "$conf_file"
+    else
+        nano "$conf_file"
+    fi
+    until yn 'Have you finished editing and saved keys.conf? [y/N]: ' 'N'; do
+        info "Waiting until you finish editing..."
+        sleep 2
+    done
+}
+
+learn_remote_keys() {
+    say ""
+    say "Press the keys you want to map on the remote."
+    say "Each press prints its code and name. Press Ctrl-C here when you are finished."
+    say ""
+    trap 'true' INT
+    if [ -n "$TARGET" ]; then
+        "$ADB" -s "$TARGET" shell "$TVKEYS_BIN learn" </dev/null || true
+    else
+        "$ADB" shell "$TVKEYS_BIN learn" </dev/null || true
+    fi
+    trap - INT
+    say ""
+    say "Write those key names down before continuing (for example F8, INFO, HELP)."
+    say "You will type them on the left side of keys.conf."
+    pause
+}
+
 step_configure_keys() {
     hr "CONFIGURE REMOTE KEYS (keys.conf)"
     require_device || return 1
@@ -3371,36 +3520,34 @@ step_configure_keys() {
         return 1
     fi
 
-    local remote_path="/data/local/tmp/tvkeys/keys.conf"
+    ensure_tvkeys || return 1
 
     say ""
-    say "Current keys.conf:"
-    tr -d '\r' < "$conf_file"
+    say "Default keys.conf:"
+    tr -d '\r' <"$conf_file"
     say ""
 
-    if ! yn 'Use the default layout? [Y/n]: ' 'Y'; then
-        info "Opening keys.conf for custom editing..."
-        if command -v notepad.exe >/dev/null 2>&1; then
-            notepad.exe "$(native_path "$conf_file")"
-        elif [ -n "${EDITOR:-}" ]; then
-            "$EDITOR" "$conf_file"
-        else
-            nano "$conf_file"
-        fi
-
-        until yn 'Have you finished editing and saved keys.conf? [y/N]: ' 'N'; do
-            info "Waiting until you finish editing..."
-            sleep 2
-        done
+    if yn 'Use the default layout? [Y/n]: ' 'Y'; then
+        push_keys_conf "$conf_file" || {
+            err "Failed to push keys.conf"
+            return 1
+        }
+        return 0
     fi
 
-    info "Pushing keys.conf -> $remote_path ..."
-    push_file "$conf_file" "$remote_path" || {
+    if yn 'Learn key names by pressing them on the remote first? [Y/n]: ' 'Y'; then
+        if ! tvkeys_bin_ready; then
+            err "TV Keys daemon is missing ($TVKEYS_BIN)."
+            return 1
+        fi
+        learn_remote_keys
+    fi
+
+    edit_keys_conf "$conf_file"
+    push_keys_conf "$conf_file" || {
         err "Failed to push keys.conf"
         return 1
     }
-
-    ok "Pushed keys.conf to $remote_path."
     return 0
 }
 
@@ -3448,7 +3595,7 @@ Menu (interactive):
    R  Reboot (system / recovery / bootloader)
    E  U-Boot env read-only / relock (guarded)
    P  Curated TV apps + privacy pack (reference kit)
-   K Configure remote keys (keys.conf)
+   K  Configure remote keys (TV Keys)
    B  Rollback to stock Jio
    G  Guided full run (Steps 1-9)
    0  Exit
@@ -3501,7 +3648,7 @@ EOF
    R  Reboot (system / recovery / bootloader)
    E  U-Boot env read-only / relock (guarded)
    P  Curated TV apps + privacy pack
-   K Configure remote keys (keys.conf)
+   K  Configure remote keys (TV Keys)
    B  Rollback to stock Jio
    G  Guided full run (Steps 1-9)
    0  Exit

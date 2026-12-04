@@ -203,10 +203,12 @@ next time:
 | Step 7 — post-setup | `atv_launcher_pro.apk`, `com.google.android.inputmethod.latin.apkm`, `com.google.android.katniss.apkm`, `MGM-MindTheGapps-11.0.0-arm-ATV.zip`, `ATV_SYTV_Bridge.apk` |
 | Step 8 — voice bridge | `smarttube_stable.apk`, `ATV_SYTV_Bridge.apk` |
 | **P** — curated apps | `atv_launcher_pro.apk`, `smarttube_stable.apk`, `aurora_store.apk`, `browsehere.apk`, `nuvio_tv.apk` |
+| **K** — configure remote keys | `tvkeys.apk` |
 
-`tvkeys.apk` is published on the same release, but no menu step installs it, so it is never
-downloaded. Spotify and Aerial Views are not on the release; curated install skips them
-unless the apk is already in `tools/` or a reference kit. To use a fork or mirror,
+Spotify and Aerial Views are not sideloaded. Option **P** opens each one in the Play Store
+on the TV. Option **K** installs `tvkeys.apk`, then either pushes the default `tools/keys.conf`
+or lets you learn key names (`adb shell /data/local/tmp/tvkeys/tvkeys learn`), edit
+`keys.conf`, and push that file. To use a fork or mirror,
 set `ASSET_BASE_URL=https://…/releases/download/v1.0.0` before starting the menu.
 
 `jio-fixes.zip` is the one payload that is **not** downloaded: the module sources live in

@@ -54,8 +54,10 @@ Run **`JIO_STB_MENU.bat`** (which executes `scripts/jio_stb_menu.sh`):
 > `ensure_asset`, which downloads `https://github.com/tro6/flash-tool/releases/download/v1.0.0/<file>`
 > into `tools/` with no checksum check and reuses a non-empty local copy on later runs
 > (`ASSET_BASE_URL=` overrides the mirror). An app already on the box is not downloaded again
-> unless that step's re-install prompt is answered yes. `tvkeys.apk` is on the release and is
-> not fetched by any step.
+> unless that step's re-install prompt is answered yes. Spotify and Aerial Views are opened
+> in the Play Store on the TV (option **P**), not downloaded. Option **K** downloads
+> `tvkeys.apk` from that release and installs it, then pushes `tools/keys.conf`
+> (default layout, or after `tvkeys learn` and a local edit).
 > `tools/jio-fixes.zip` is likewise not committed: `ensure_jio_fixes_zip` builds it from `magisk-module/`
 > whenever the zip is missing or older than the sources, so the flashed module always matches the repo.
 > `.gitignore` excludes `tools/*.apk`, `tools/*.apkm`, `tools/*.zip` and `logs/`.
