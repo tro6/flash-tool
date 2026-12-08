@@ -12,7 +12,7 @@ while [ "$(getprop sys.boot_completed)" != "1" ] && [ $i -lt 120 ]; do
   sleep 1
   i=$((i + 1))
 done
-sleep 5
+[ "$SNAPPY_NOW" = "1" ] || sleep 5
 
 # 1) No window/transition/animator delays - purely cosmetic, instantly reversible.
 settings put global window_animation_scale 0     2>/dev/null
@@ -31,6 +31,7 @@ log "cached_apps_freezer -> $(settings get global cached_apps_freezer 2>/dev/nul
 FLAG=/data/adb/snappy_aot_v1
 if [ ! -f "$FLAG" ]; then
   (
+    trap '' HUP
     for p in ca.dstudio.atvlauncher.pro \
              org.smarttube.stable \
              com.google.android.katniss \
@@ -40,7 +41,7 @@ if [ ! -f "$FLAG" ]; then
     done
     touch "$FLAG"
     log "AOT compile finished"
-  ) &
+  ) </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
   log "AOT compile started in background"
 fi
 
@@ -53,12 +54,18 @@ log "trim-caches done"
 #    GMS jobs) so launches get that headroom back. It is NOT disabled: tapping the
 #    tile opens it normally, and it updates while open. Spotify/Prime licensing keeps
 #    working because the package stays installed and enabled.
-(
-  sleep 90
+if [ "$SNAPPY_NOW" = "1" ]; then
   am force-stop com.android.vending
-  log "play store stopped (t+90s)"
-  sleep 240
-  am force-stop com.android.vending
-  log "play store stopped (t+330s)"
-) &
-log "play store stop scheduled"
+  log "play store stopped (immediate)"
+else
+  (
+    trap '' HUP
+    sleep 90
+    am force-stop com.android.vending
+    log "play store stopped (t+90s)"
+    sleep 240
+    am force-stop com.android.vending
+    log "play store stopped (t+330s)"
+  ) </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+  log "play store stop scheduled"
+fi

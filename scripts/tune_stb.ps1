@@ -161,7 +161,7 @@ fi
 echo "--- installed ---"
 ls -l "$MOD"
 echo "--- service.sh ---"
-sh "$MOD/service.sh"
+SNAPPY_NOW=1 sh "$MOD/service.sh"
 echo "--- log ---"
 cat /data/local/tmp/snappy.log 2>/dev/null | tail -10
 '@

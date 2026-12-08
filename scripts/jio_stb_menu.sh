@@ -2829,7 +2829,7 @@ cp "$STAGE/module.prop" "$STAGE/service.sh" "$STAGE/uninstall.sh" "$MOD/"
 chown -R 0:0 "$MOD"
 chmod 644 "$MOD/module.prop"
 chmod 755 "$MOD/service.sh" "$MOD/uninstall.sh"
-sh "$MOD/service.sh"
+SNAPPY_NOW=1 sh "$MOD/service.sh"
 echo "--- log ---"
 cat /data/local/tmp/snappy.log 2>/dev/null | tail -n 15
 EOS

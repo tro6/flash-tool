@@ -218,10 +218,11 @@ adb shell cat /data/local/tmp/snappy.log              :: module log
 - Free RAM **90 MB → 238 MB immediately, 376 MB after the AOT compile settled**, animations `0 / 0 / 0`, freezer `enabled` (the Google TV Remote service is left enabled — see 6.1)
 - **Reboot once** to activate the cached-app freezer (it is read at framework start)
 
-### 5.8 Two ADB gotchas learned the hard way
+### 5.8 Three ADB gotchas learned the hard way
 
 - **`adb shell` strips inner double quotes.** `su -c "a; b; c"` runs only `a` as root and everything after the first `;` as the unprivileged `shell` user — which looks like "root is denied". Always push a script and call it as a single token: `adb shell su -M -c /data/local/tmp/script.sh`.
 - **Plain Magisk `su` gets a mount namespace where `/proc/sys` and `/sys` are read-only.** `su -M` (mount master) is required for those paths — another reason the pack avoids them entirely.
+- **Magisk `su` blocks on backgrounded subshells that inherit its IPC FDs (`fd 3+`).** Running `service.sh` over `adb shell su ...` hung for 330s on the post-boot Play Store `sleep` loop even with `0/1/2` redirected. Background subshells in `magisk-module-snappy/service.sh` now close `3>&-`..`9>&-` with `</dev/null >/dev/null 2>&1` and `trap '' HUP`, and live runs pass `SNAPPY_NOW=1` to skip the boot delay and stop Play Store immediately.
 
 ---
 
