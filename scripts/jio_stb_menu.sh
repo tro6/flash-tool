@@ -2834,7 +2834,34 @@ echo "--- log ---"
 cat /data/local/tmp/snappy.log 2>/dev/null | tail -n 15
 EOS
     info "Installing module and applying it now..."
-    run_root_script "$TMPDIR_LOCAL/snappy_apply.sh" snappy_apply.sh | tail -n 20
+    local apply_out="$TMPDIR_LOCAL/snappy_apply.out"
+    run_root_script "$TMPDIR_LOCAL/snappy_apply.sh" snappy_apply.sh >"$apply_out" 2>&1 &
+    local apid=$!
+    local pos=0 dir=1 width=20 start_ts
+    start_ts=$(date +%s)
+    while kill -0 "$apid" 2>/dev/null; do
+        if [ -t 1 ]; then
+            local bar="" j elapsed
+            elapsed=$(( $(date +%s) - start_ts ))
+            for ((j=0; j<width; j++)); do
+                if [ "$j" -ge "$pos" ] && [ "$j" -lt $((pos + 4)) ]; then
+                    bar="${bar}#"
+                else
+                    bar="${bar}-"
+                fi
+            done
+            printf '\r\033[K  %s[%s]%s Applying snappy pack... (%ds)' "$C_CYN" "$bar" "$C_RESET" "$elapsed"
+            pos=$((pos + dir))
+            if [ "$pos" -ge $((width - 4)) ]; then dir=-1; elif [ "$pos" -le 0 ]; then dir=1; fi
+        fi
+        sleep 0.15
+    done
+    wait "$apid" || true
+    if [ -t 1 ]; then
+        printf '\r\033[K  %s[####################]%s Done (%ds)\n' "$C_GRN" "$C_RESET" "$(( $(date +%s) - start_ts ))"
+    fi
+    tail -n 20 "$apply_out"
+    rm -f "$apply_out"
 
     say ""
     say "After:"
