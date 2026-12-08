@@ -81,6 +81,26 @@ for MGM_DIR in /data/adb/modules/MGM /data/adb/modules_update/MGM; do
   fi
 done
 
+# Replace U-Boot odm_ext splash logo if present (JMSB200A reads /mnt/vendor/odm_ext/logo_files/bootup.bmp)
+ODM_LOGO="/mnt/vendor/odm_ext/logo_files/bootup.bmp"
+if [ -f "$MODPATH/bootup.bmp" ] && [ -f "$ODM_LOGO" ]; then
+  if [ ! -f /data/adb/odm_ext_bootup_stock.bmp ]; then
+    cp -f "$ODM_LOGO" /data/adb/odm_ext_bootup_stock.bmp 2>/dev/null || true
+    chmod 0644 /data/adb/odm_ext_bootup_stock.bmp 2>/dev/null || true
+  fi
+  if mount -o rw,remount /mnt/vendor/odm_ext 2>/dev/null; then
+    cp -f "$MODPATH/bootup.bmp" "$ODM_LOGO" && \
+      chown 0:0 "$ODM_LOGO" && \
+      chmod 0644 "$ODM_LOGO" && \
+      sync && \
+      ui_print "- Updated U-Boot splash logo ($ODM_LOGO)"
+    mount -o ro,remount /mnt/vendor/odm_ext 2>/dev/null || true
+  else
+    ui_print "! Could not remount /mnt/vendor/odm_ext rw; keeping existing splash logo."
+  fi
+fi
+rm -f "$MODPATH/bootup.bmp"
+
 # Clear package cache so Android re-scans patched system APKs
 ui_print "- Clearing package_cache..."
 rm -rf /data/system/package_cache/*
