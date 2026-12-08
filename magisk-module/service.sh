@@ -64,7 +64,44 @@ for pkg in \
   com.google.android.tungsten.setupwraith \
   com.droidlogic.mictoggle \
   com.rjil.jiobtsetting \
-  com.rjil.jiostbsetting
+  com.rjil.jiostbsetting \
+  com.jio.httpupdate \
+  com.jio.usbupdate \
+  com.jio.tr069client \
+  com.rjil.jio.stb.commandreceiver \
+  com.jio.universalsetup \
+  com.jio.store \
+  com.jio.controlcentre \
+  com.jio.product.exploremyremote \
+  com.jio.jiosmartsecurityserver \
+  com.jio.stbwidget \
+  com.jio.stb.tifextn \
+  com.jio.dialserver \
+  com.jio.stb.catv \
+  com.jiostb.fti \
+  com.media.jio.sso.stb \
+  com.omni.sci \
+  com.omni.simplesetup \
+  com.omni.touchclient \
+  com.reverie.swalekh.abctv \
+  com.rjl.mobileremote.receiver \
+  com.netflix.partnertoken \
+  com.android.talkback \
+  com.jio.screensaver \
+  com.jio.stb.hotellauncher \
+  com.jio.appoptimizer \
+  com.jio.backgroundscheduler \
+  com.jio.smartmemorymanager \
+  com.jio.systemstats \
+  com.jio.bioscopecontentservice \
+  com.jio.adc.aka \
+  com.jio.adc.embedded \
+  com.jio.stb.remotediagnose \
+  com.jio.stbadservice \
+  com.rjil.podlogservice \
+  com.aksys.jiogamepad \
+  com.teamviewer.quicksupport.addon.jio_stb \
+  com.iwedia.ui.rjio.launcher.reliance
 do
   if ! echo "$DISABLED" | grep -q "^package:${pkg}$"; then
     pm disable-user --user 0 "$pkg" 2>/dev/null || true
@@ -87,4 +124,59 @@ do
   if echo "$DISABLED" | grep -q "^package:${pkg}$"; then
     pm enable "$pkg" 2>/dev/null || true
   fi
+done
+
+# 7. Permission hardening for the Jio/vendor stack that has to stay installed.
+# Preinstalled priv-apps carry system-fixed runtime grants that neither shell nor
+# root can `pm revoke`, so AppOps is the only lever left. Only data-mining ops are
+# ignored: RECORD_AUDIO, CAMERA, FINE/COARSE_LOCATION and SYSTEM_ALERT_WINDOW are
+# deliberately left at default so the BLE remote's mic, BT scanning and pairing
+# dialogs keep working.
+HARDEN_OPS="READ_CONTACTS WRITE_CONTACTS READ_CALL_LOG WRITE_CALL_LOG READ_SMS SEND_SMS RECEIVE_SMS GET_USAGE_STATS READ_PHONE_STATE"
+INSTALLED=$(pm list packages 2>/dev/null)
+for pkg in \
+  com.jio.remote.btserver \
+  com.jio.sdk \
+  com.jio.stb.jioservice \
+  com.iwedia.bluetoothconnectionservice \
+  com.droidlogic \
+  com.droidlogic.ble \
+  com.droidlogic.wifion \
+  com.jio.httpupdate \
+  com.jio.usbupdate \
+  com.jio.tr069client \
+  com.rjil.jio.stb.commandreceiver \
+  com.rjil.jiostbsetting \
+  com.jio.universalsetup \
+  com.jio.store \
+  com.jio.controlcentre \
+  com.jio.dialserver \
+  com.jio.stb.catv \
+  com.jiostb.fti \
+  com.media.jio.sso.stb \
+  com.omni.sci \
+  com.omni.simplesetup \
+  com.omni.touchclient \
+  com.reverie.swalekh.abctv \
+  com.netflix.partnertoken \
+  com.android.app.jio.voiceassist \
+  com.droidlogic.mictoggle \
+  com.jio.jiosmartsecurityserver \
+  com.jio.product.exploremyremote \
+  com.jio.stbwidget \
+  com.jio.stb.tifextn \
+  com.jio.screensaver \
+  com.jio.systemstats \
+  com.jio.stbadservice \
+  com.jio.stb.remotediagnose \
+  com.jio.appoptimizer \
+  com.jio.backgroundscheduler \
+  com.jio.smartmemorymanager \
+  com.jio.bioscopecontentservice \
+  com.rjil.podlogservice
+do
+  echo "$INSTALLED" | grep -qx "package:${pkg}" || continue
+  for op in $HARDEN_OPS; do
+    appops set "$pkg" "$op" ignore 2>/dev/null || true
+  done
 done
