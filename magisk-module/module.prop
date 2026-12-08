@@ -1,6 +1,6 @@
 id=jio-fixes
 name=Jio JMSB200A Fixes
-version=v1.1
-versionCode=2
+version=v1.2
+versionCode=3
 author=community
-description=Core Android TV fixes for Jio JMSB200A: voice assistant, bootanim, HDMI-CEC, keylayout, overlays, inactivity timer hide, Jio/vendor debloat and AppOps permission hardening
+description=Core Android TV fixes for Jio JMSB200A: voice assistant, bootanim, HDMI-CEC, keylayout, overlays, inactivity timer hide, TCP ADB at boot, Jio/vendor debloat, AppOps permission hardening, Jio heartbeat gate and BTRemoteServer network drop

@@ -4,13 +4,40 @@
 while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done
 sleep 3
 
-# 1. Provisioning flags & Developer Options (Home key, SetupWraith & Settings fix)
+# 1. TCP ADB on every boot. This only flips the debugging toggle and the port;
+#    each new PC still has to be approved with "Allow USB debugging" on the TV,
+#    so no key is baked in. A factory reset wipes /data (and this module), and
+#    /system is dm-verity locked, so a wipe still needs the Ethernet unlock step.
+settings put global adb_enabled 1
+setprop service.adb.tcp.port 5555
+setprop ctl.restart adbd 2>/dev/null || true
+
+# 2. Jio device heartbeat gate. JioService only starts its heartbeat when
+#    sys.jio.enablehb == "1" (JioNativeListener.notify, default "0"); it is
+#    unset on this box. Pin it explicitly and ask the v4/v6 checks to stand down.
+setprop sys.jio.enablehb 0
+setprop sys.jio.stophbv4 1
+setprop sys.jio.stophbv6 1
+
+# 3. BTRemoteServer bundles CleverTap/Firebase and holds INTERNET. It has never
+#    used the network (netstats: 0 bytes) and Bluetooth does not need it, so drop
+#    its traffic as belt-and-braces. iptables state is not persistent, hence the
+#    rule is re-applied on every boot.
+UID_BT=$(dumpsys package com.jio.remote.btserver 2>/dev/null | sed -n 's/.*userId=\([0-9]*\).*/\1/p' | head -1)
+if [ -n "$UID_BT" ]; then
+  iptables -C OUTPUT -m owner --uid-owner "$UID_BT" -j DROP 2>/dev/null || \
+    iptables -I OUTPUT 1 -m owner --uid-owner "$UID_BT" -j DROP 2>/dev/null || true
+  ip6tables -C OUTPUT -m owner --uid-owner "$UID_BT" -j DROP 2>/dev/null || \
+    ip6tables -I OUTPUT 1 -m owner --uid-owner "$UID_BT" -j DROP 2>/dev/null || true
+fi
+
+# 4. Provisioning flags & Developer Options (Home key, SetupWraith & Settings fix)
 settings put secure user_setup_complete 1
 settings put global device_provisioned 1
 settings put secure tv_user_setup_complete 1
 settings put global development_settings_enabled 1
 
-# 2. Voice services (Mic/Voice key fix)
+# 5. Voice services (Mic/Voice key fix)
 settings put secure voice_interaction_service \
   com.google.android.katniss/.search.serviceapi.KatnissVoiceInteractionService
 settings put secure assistant \
@@ -20,7 +47,7 @@ settings put secure voice_recognition_service \
 
 pm grant com.google.android.katniss android.permission.RECORD_AUDIO 2>/dev/null || true
 
-# 3. HDMI-CEC, Captive Portal & Backdrop Screensaver
+# 6. HDMI-CEC, Captive Portal & Backdrop Screensaver
 settings put global hdmi_control_enabled 1
 settings put global hdmi_control_auto_device_off_enabled 1
 settings put global hdmi_cec_volume_control_enabled 1
@@ -36,12 +63,12 @@ else
 fi
 settings put secure screensaver_enabled 1
 
-# 4. Inactivity timer disable via settings
+# 7. Inactivity timer disable via settings
 settings put global jio_inactivity_config \
   '{"inactivity_status_modified_time":1420050614948,"inactivity_status":false,"inactivity_window_timeout":0}'
 settings put global jio_inactivity_dismiss 1
 
-# 5. Enable MicBridge accessibility service if installed
+# 8. Enable MicBridge accessibility service if installed
 if pm list packages dev.dedsec.micbridge 2>/dev/null | grep -q "^package:dev.dedsec.micbridge$"; then
   CUR=$(settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r')
   case "$CUR" in
@@ -52,7 +79,7 @@ if pm list packages dev.dedsec.micbridge 2>/dev/null | grep -q "^package:dev.ded
   settings put secure accessibility_enabled 1
 fi
 
-# 6. Package state enforcement (only toggle if needed)
+# 9. Package state enforcement (only toggle if needed)
 DISABLED=$(pm list packages -d 2>/dev/null)
 
 # com.rjil.jiobtsetting = Jio's own Bluetooth settings UI (ATV Settings handles
@@ -126,7 +153,7 @@ do
   fi
 done
 
-# 7. Permission hardening for the Jio/vendor stack that has to stay installed.
+# 10. Permission hardening for the Jio/vendor stack that has to stay installed.
 # Preinstalled priv-apps carry system-fixed runtime grants that neither shell nor
 # root can `pm revoke`, so AppOps is the only lever left. Only data-mining ops are
 # ignored: RECORD_AUDIO, CAMERA, FINE/COARSE_LOCATION and SYSTEM_ALERT_WINDOW are
