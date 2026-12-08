@@ -250,6 +250,22 @@ DISABLE_PKGS=(
     com.android.gallery3d
     com.rjil.jiobtsetting
     com.rjil.jiostbsetting
+    com.jio.universalsetup
+    com.jio.store
+    com.jio.screensaver
+    com.jio.stb.hotellauncher
+    com.jio.appoptimizer
+    com.jio.backgroundscheduler
+    com.jio.smartmemorymanager
+    com.jio.systemstats
+    com.jio.bioscopecontentservice
+    com.jio.adc.aka
+    com.jio.adc.embedded
+    com.jio.stb.remotediagnose
+    com.jio.stbadservice
+    com.rjil.podlogservice
+    com.aksys.jiogamepad
+    com.teamviewer.quicksupport.addon.jio_stb
 )
 
 # Must stay enabled or the BLE remote / settings stack breaks.

@@ -11,7 +11,7 @@ This document records the exact, verified configuration, conservative workflow, 
 - **Backups (`backup_24.2.61/`):** SHA-256 verified stock `boot_a.img`, `boot_b.img`, `vbmeta_a.img`, `vbmeta_b.img`, `env.img`, plus `magisk_patched_boot_a.img`
 - **Magisk Modules:**
   - `MGM` — Built from `MindTheGapps-11.0.0-arm-ATV` via `MagiskGAppsMaker` template (`MGM-MindTheGapps-11.0.0-arm-ATV.zip`, downloaded on demand by Step 7 from the v1.0.0 GitHub release)
-  - `jio-fixes` (`v1.0`) — Auto-fixes `MGM` (`GoogleServicesFramework` moved to `/product/priv-app`, GSF XML merged, 32-bit `lib/arm/*.so` extracted, `package_cache` cleared). Skips `services.jar`, `PackageInstaller.apk`, and `DroidTvSettings.apk` on `24.2.61`.
+  - `jio-fixes` (`v1.1`) — Auto-fixes `MGM` (`GoogleServicesFramework` moved to `/product/priv-app`, GSF XML merged, 32-bit `lib/arm/*.so` extracted, `package_cache` cleared), enforces the Jio/vendor debloat list and applies AppOps hardening at boot. Skips `services.jar`, `PackageInstaller.apk`, and `DroidTvSettings.apk` on `24.2.61`.
 - **Home Launcher:** **ATV Launcher Pro** (`ca.dstudio.atvlauncher.pro/ca.dstudio.atvlauncher.screens.launcher.LauncherActivity`) set as default Home, with `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, `MANAGE_EXTERNAL_STORAGE=allow`, and `LauncherNotificationListenerService` enabled.
 - **Google Apps & Voice:**
   - `com.google.android.katniss` updated via Play Store (`7.55.87+964183260.01`)
@@ -24,9 +24,11 @@ This document records the exact, verified configuration, conservative workflow, 
   - `/data/adb/modules/jio-fixes/system/priv-app/JioRcuUpdate/.replace` (removed from `service.sh` `pm enable` loop)
   - `/data/adb/modules/jio-fixes/system/product/priv-app/AtvRemoteService/.replace`
 - **Disabled via `pm disable-user --user 0` (NOT `.replace`d):**
-  - `com.jio.httpupdate`, `com.jio.usbupdate`, `com.jio.tr069client`, `com.rjil.jio.stb.commandreceiver`
-  - `com.android.app.jio.voiceassist`, `com.google.android.tungsten.setupwraith`, `com.droidlogic.mictoggle`
-  - `com.jio.product.exploremyremote`, `com.omni.sci`, `com.jio.jiosmartsecurityserver`, `com.omni.touchclient`, `com.android.talkback`, `com.netflix.partnertoken`, `com.reverie.swalekh.abctv`, `com.omni.simplesetup`, `com.jio.stbwidget`, `com.jio.controlcentre`, `com.jio.stb.tifextn`, `com.rjl.mobileremote.receiver`, `com.jio.dialserver`, `com.jio.stb.catv`, `com.jiostb.fti`, `com.media.jio.sso.stb`
+  - OTA / remote command: `com.jio.httpupdate`, `com.jio.usbupdate`, `com.jio.tr069client`, `com.rjil.jio.stb.commandreceiver`, `com.jio.universalsetup`
+  - Voice / vendor UI: `com.android.app.jio.voiceassist`, `com.google.android.tungsten.setupwraith`, `com.droidlogic.mictoggle`
+  - Jio bloat: `com.jio.product.exploremyremote`, `com.omni.sci`, `com.jio.jiosmartsecurityserver`, `com.omni.touchclient`, `com.android.talkback`, `com.netflix.partnertoken`, `com.reverie.swalekh.abctv`, `com.omni.simplesetup`, `com.jio.stbwidget`, `com.jio.controlcentre`, `com.jio.stb.tifextn`, `com.rjl.mobileremote.receiver`, `com.jio.dialserver`, `com.jio.stb.catv`, `com.jiostb.fti`, `com.media.jio.sso.stb`
+  - Background/telemetry/app-store slop: `com.jio.store`, `com.jio.screensaver`, `com.jio.stb.hotellauncher`, `com.jio.appoptimizer`, `com.jio.backgroundscheduler`, `com.jio.smartmemorymanager`, `com.jio.systemstats`, `com.jio.bioscopecontentservice`, `com.jio.adc.aka`, `com.jio.adc.embedded`, `com.jio.stb.remotediagnose`, `com.jio.stbadservice`, `com.rjil.podlogservice`, `com.aksys.jiogamepad`, `com.teamviewer.quicksupport.addon.jio_stb`
+- **AppOps hardening (`service.sh` §7):** `READ/WRITE_CONTACTS`, `READ/WRITE_CALL_LOG`, `READ/SEND/RECEIVE_SMS`, `GET_USAGE_STATS` and `READ_PHONE_STATE` are forced to `ignore` on every Jio/vendor package that must stay installed. `RECORD_AUDIO`, `CAMERA`, `FINE/COARSE_LOCATION` and `SYSTEM_ALERT_WINDOW` are deliberately left at default so the BLE remote's mic, BT scanning and pairing dialogs keep working. `pm revoke` is not usable for this: preinstalled priv-app grants are **system-fixed** and are rejected even for root (`Non-System UID cannot revoke system fixed permission`).
 - **Uninstalled (`/data/app`):** `com.jio.media.livetv`, `com.jio.media.jiotvplus`, and the **real YouTube TV app**
   `com.google.android.youtube.tv` — that package name is then re-used by the ATV SmartTube bridge
   (`tools/ATV_SYTV_Bridge.apk`, §4). End state: real YouTube gone, bridge installed.
