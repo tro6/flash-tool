@@ -1891,7 +1891,9 @@ step_unlock_adb() {
 
     say "Choose ADB unlock method:"
     say "  [1] Direct Ethernet (built-in, recommended — PC <-> STB LAN cable)"
-    say "  [2] External / Wi-Fi captive lab (external kit or reference kit)"
+    if find_lab >/dev/null 2>&1; then
+        say "  [2] External / Wi-Fi captive lab (external kit or reference kit)"
+    fi
     if is_windows_shell && [ -f "$ETH_STATE_FILE" ]; then
         say "  [3] Restore PC Ethernet adapter to DHCP"
     fi
@@ -1950,7 +1952,9 @@ step_post_reset() {
         warn "The box is factory-reset, so ADB is off again."
         say "Choose how to re-enable ADB:"
         say "  [1] Direct Ethernet (built-in, recommended)"
-        say "  [2] External / Wi-Fi captive lab (external kit)"
+        if find_lab >/dev/null 2>&1; then
+            say "  [2] External / Wi-Fi captive lab (external kit)"
+        fi
         say "  [3] I already re-enabled ADB — just connect"
         local pm
         pm="$(ask 'Select [1]: ' '1')"
@@ -3683,7 +3687,7 @@ menu() {
    8  Voice search -> SmartTube bridge
    9  Snappy pack (apply / revert)
 EOF
-        printf '\n  %sDevice & Utilities%s\n' "$C_BLD" "$C_RESET"
+        printf '\n  %sDevice & Utilities%s  (Recommended after Step 9: V, P, K)\n' "$C_BLD" "$C_RESET"
         cat <<'EOF'
    S  Status & safety pre-flight
    C  Connect / scan network for STB

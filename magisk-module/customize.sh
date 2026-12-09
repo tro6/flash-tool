@@ -91,27 +91,6 @@ fi
 # Auto-fix MGM (MindTheGapps) module if installed
 . "$MODPATH/fix_mgm.sh"
 
-# Pin Google Play services + Play Store to the MGM-bundled Android TV builds and
-# stop the store's own updater from replacing them with phone builds. The phone
-# Play Store crashes on this TV with "GMS compliance not supported on this form
-# factor" and blocks Google sign-in. Done at install so the first boot is safe;
-# service.sh re-asserts it on every boot.
-if command -v pm >/dev/null 2>&1; then
-  for gpkg in com.google.android.gms com.android.vending; do
-    pm uninstall-system-updates "$gpkg" >/dev/null 2>&1 || true
-  done
-  for gcomp in \
-    com.android.vending/com.google.android.finsky.recoverymode.safeselfupdate.SafeSelfUpdateService \
-    com.android.vending/com.google.android.finsky.services.PackageUpdateService \
-    com.android.vending/com.google.android.finsky.installservice.DevTriggeredUpdateService
-  do
-    pm disable "$gcomp" >/dev/null 2>&1 || true
-  done
-  appops set com.android.vending RUN_IN_BACKGROUND ignore 2>/dev/null || true
-  appops set com.android.vending RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || true
-  ui_print "- Pinned Google Play services / Play Store to the bundled TV builds."
-fi
-
 # Replace U-Boot odm_ext splash logo if present (JMSB200A reads
 # /mnt/vendor/odm_ext/logo_files/bootup.bmp). Preserved from the stb-flasher base module.
 ODM_LOGO="/mnt/vendor/odm_ext/logo_files/bootup.bmp"

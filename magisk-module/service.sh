@@ -61,30 +61,6 @@ settings put global device_provisioned 1
 settings put secure tv_user_setup_complete 1
 settings put global development_settings_enabled 1
 
-# 4b. Pin Google Play services + Play Store to the MGM-bundled Android TV builds.
-#     MGM ships PrebuiltGmsCorePano (com.google.android.gms) and Tubesky
-#     (com.android.vending). The store's own Finsky updater replaces both with phone
-#     builds within seconds of boot; on this TV form factor the phone Play Store then
-#     crashes with "GMS compliance not supported on this form factor" and Google
-#     sign-in is impossible. Revert any Play-installed update and stop the updater path.
-for gpkg in com.google.android.gms com.android.vending; do
-  if pkg_in "$ALL_PKGS" "$gpkg" && pm path "$gpkg" 2>/dev/null | grep -q '^package:/data/app/'; then
-    pm uninstall-system-updates "$gpkg" >/dev/null 2>&1 || true
-    am force-stop "$gpkg" 2>/dev/null || true
-    log -t jio-fixes "Reverted Play-updated $gpkg to the bundled TV build" 2>/dev/null || true
-  fi
-done
-for gcomp in \
-  com.android.vending/com.google.android.finsky.recoverymode.safeselfupdate.SafeSelfUpdateService \
-  com.android.vending/com.google.android.finsky.services.PackageUpdateService \
-  com.android.vending/com.google.android.finsky.installservice.DevTriggeredUpdateService
-do
-  pm disable "$gcomp" >/dev/null 2>&1 || true
-done
-# Block Finsky's background self-update/download path; foreground store use still works.
-appops set com.android.vending RUN_IN_BACKGROUND ignore 2>/dev/null || true
-appops set com.android.vending RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || true
-
 # 5. Voice services (Mic/Voice key fix) — current Google Assistant setup preserved
 settings put secure voice_interaction_service \
   com.google.android.katniss/.search.serviceapi.KatnissVoiceInteractionService
