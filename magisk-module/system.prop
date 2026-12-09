@@ -1,3 +1,7 @@
+# HDMI-CEC enabled (preserved from jio-fixes-current)
 persist.jio.hdmi.cec.enable=true
+# Disable Jio proprietary boot video (both branches)
 persist.vendor.media.bootvideo=0
 persist.sys.bootvideo=0
+# Bluetooth A2DP cold-start audio skip fix (from jio-fixes-new)
+ro.audio.flinger_standbytime_ms=60000

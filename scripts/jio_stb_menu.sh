@@ -1891,7 +1891,9 @@ step_unlock_adb() {
 
     say "Choose ADB unlock method:"
     say "  [1] Direct Ethernet (built-in, recommended — PC <-> STB LAN cable)"
-    say "  [2] External / Wi-Fi captive lab (external kit or reference kit)"
+    if find_lab >/dev/null 2>&1; then
+        say "  [2] External / Wi-Fi captive lab (external kit or reference kit)"
+    fi
     if is_windows_shell && [ -f "$ETH_STATE_FILE" ]; then
         say "  [3] Restore PC Ethernet adapter to DHCP"
     fi
@@ -1950,7 +1952,9 @@ step_post_reset() {
         warn "The box is factory-reset, so ADB is off again."
         say "Choose how to re-enable ADB:"
         say "  [1] Direct Ethernet (built-in, recommended)"
-        say "  [2] External / Wi-Fi captive lab (external kit)"
+        if find_lab >/dev/null 2>&1; then
+            say "  [2] External / Wi-Fi captive lab (external kit)"
+        fi
         say "  [3] I already re-enabled ADB — just connect"
         local pm
         pm="$(ask 'Select [1]: ' '1')"
@@ -2834,7 +2838,34 @@ echo "--- log ---"
 cat /data/local/tmp/snappy.log 2>/dev/null | tail -n 15
 EOS
     info "Installing module and applying it now..."
-    run_root_script "$TMPDIR_LOCAL/snappy_apply.sh" snappy_apply.sh | tail -n 20
+    local apply_out="$TMPDIR_LOCAL/snappy_apply.out"
+    run_root_script "$TMPDIR_LOCAL/snappy_apply.sh" snappy_apply.sh >"$apply_out" 2>&1 &
+    local apid=$!
+    local pos=0 dir=1 width=20 start_ts
+    start_ts=$(date +%s)
+    while kill -0 "$apid" 2>/dev/null; do
+        if [ -t 1 ]; then
+            local bar="" j elapsed
+            elapsed=$(( $(date +%s) - start_ts ))
+            for ((j=0; j<width; j++)); do
+                if [ "$j" -ge "$pos" ] && [ "$j" -lt $((pos + 4)) ]; then
+                    bar="${bar}#"
+                else
+                    bar="${bar}-"
+                fi
+            done
+            printf '\r\033[K  %s[%s]%s Applying snappy pack... (%ds)' "$C_CYN" "$bar" "$C_RESET" "$elapsed"
+            pos=$((pos + dir))
+            if [ "$pos" -ge $((width - 4)) ]; then dir=-1; elif [ "$pos" -le 0 ]; then dir=1; fi
+        fi
+        sleep 0.15
+    done
+    wait "$apid" || true
+    if [ -t 1 ]; then
+        printf '\r\033[K  %s[####################]%s Done (%ds)\n' "$C_GRN" "$C_RESET" "$(( $(date +%s) - start_ts ))"
+    fi
+    tail -n 20 "$apply_out"
+    rm -f "$apply_out"
 
     say ""
     say "After:"
@@ -3656,7 +3687,7 @@ menu() {
    8  Voice search -> SmartTube bridge
    9  Snappy pack (apply / revert)
 EOF
-        printf '\n  %sDevice & Utilities%s\n' "$C_BLD" "$C_RESET"
+        printf '\n  %sDevice & Utilities%s  (Recommended after Step 9: V, P, K)\n' "$C_BLD" "$C_RESET"
         cat <<'EOF'
    S  Status & safety pre-flight
    C  Connect / scan network for STB

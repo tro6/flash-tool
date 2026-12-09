@@ -1,0 +1,10 @@
+127.0.0.1       localhost
+::1             ip6-localhost
+0.0.0.0         jiodeviceheartbeat-v4.jio.com
+0.0.0.0         jiodeviceheartbeat-v6.jio.com
+0.0.0.0         dev-jiodeviceheartbeat-v4.jio.com
+0.0.0.0         dev-jiodeviceheartbeat-v6.jio.com
+0.0.0.0         acs.oss.jio.com
+0.0.0.0         iotacs.jioconnect.com
+0.0.0.0         auth.push.jio.com
+0.0.0.0         ndelivery.push.jio.com
