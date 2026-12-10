@@ -38,6 +38,8 @@ universal fallback for other builds.
 - New debloat of `com.jio.remote.btserver` (current keeps it enabled — it is the BLE remote server).
   `com.jio.stb.jioservice`, `com.jio.stb.rcuupdate` and the duplicate `com.jio.rcuupdate` are **not**
   held back: this module disables all three (see `CHANGELOG.md`).
+- New debloat of `com.jio.remote.btserver`, `com.jio.stb.jioservice`, `com.jio.stb.rcuupdate`
+  (current keeps these enabled).
 - MicBridge accessibility service (explicitly excluded).
 - `com.jio.universalsetup` `irlearn.xml` fix (current disables that package outright).
 

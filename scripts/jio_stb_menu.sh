@@ -3847,7 +3847,7 @@ menu() {
    F    Factory-reset recovery (already unlocked/patched boxes)
    X    Bake or remove reset-survival payload
 EOF
-        printf '\n  %sOther options%s  (all original features remain available)\n' "$C_BLD" "$C_RESET"
+        printf '\n  %sDevice & Utilities%s  (Recommended after Step 9: V, P, K)\n' "$C_BLD" "$C_RESET"
         cat <<'EOF'
    S  Check status / safety
    C  Find or connect to the box
