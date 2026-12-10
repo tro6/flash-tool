@@ -14,6 +14,7 @@
 #    8. Voice search -> SmartTube bridge
 #    9. Snappy responsiveness pack
 #   10. Verify everything
+#    X. Bake reset-survival payload        adb/root/module bootstrap in boot<slot>
 #
 #  Guardrails from AGENTS.md are enforced in code, not just documented:
 #    * CVE steps refuse when ASB >= 2024-06-01
@@ -263,19 +264,32 @@ DISABLE_PKGS=(
     com.jio.adc.embedded
     com.jio.stb.remotediagnose
     com.jio.stbadservice
+    com.jio.stb.jioservice
     com.rjil.podlogservice
     com.aksys.jiogamepad
     com.teamviewer.quicksupport.addon.jio_stb
+    # AOSP/Google leftovers that are idle on this box: no RAM change, less surface.
+    com.google.android.marvin.talkback
+    com.google.android.backdrop
+    com.android.musicfx
+    com.android.bluetoothmidiservice
+    com.android.dynsystem
+    com.android.companiondevicemanager
+    com.android.sharedstoragebackup
+    com.android.backupconfirm
+    com.android.wallpaperbackup
+    com.android.htmlviewer
 )
 
 # Must stay enabled or the BLE remote / settings stack breaks.
 # Mirrors AGENTS.md section 1, docs/package_allowlist.md and the enable loop in
 # magisk-module/service.sh. Never add these to DISABLE_PKGS: the jio-fixes module
 # re-enables them on every boot, so the debloat would fight itself after a reboot.
+# NOTE: com.jio.stb.jioservice is deliberately NOT here - it is disabled by
+# magisk-module/service.sh (Jio's STB service/telemetry) and belongs in DISABLE_PKGS.
 CRITICAL_PKGS=(
     com.jio.remote.btserver
     com.jio.sdk
-    com.jio.stb.jioservice
     com.iwedia.bluetoothconnectionservice
     com.jio.doubletaphome.overlay
     com.jio.overlay.common
@@ -421,6 +435,16 @@ ROLLBACK_PKGS=(
     com.android.music
     com.android.cts.ctsshim
     com.android.cts.priv.ctsshim
+    com.google.android.marvin.talkback
+    com.google.android.backdrop
+    com.android.musicfx
+    com.android.bluetoothmidiservice
+    com.android.dynsystem
+    com.android.companiondevicemanager
+    com.android.sharedstoragebackup
+    com.android.backupconfirm
+    com.android.wallpaperbackup
+    com.android.htmlviewer
 )
 
 # -----------------------------------------------------------------------------
@@ -2221,6 +2245,90 @@ EOF
 }
 
 # =============================================================================
+# STEP 8b — bake the reset-survival payload into the active boot slot
+# =============================================================================
+# A factory reset formats /data and /cache only. The bootloader unlock and the
+# SELinux permissive flag live in the `env` partition and the Magisk ramdisk
+# lives in boot_<slot>, so all three survive a wipe untouched. Everything else
+# does not: the Magisk app, magisk.db (root grants), every module, adb_keys and
+# all settings are in /data, and ADB comes back OFF - so the box needs the Step 1
+# captive-portal dance again just to get a shell.
+#
+# This bakes a payload into the active slot's Magisk ramdisk (overlay.d, the
+# documented mechanism: magiskinit concatenates overlay.d/*.rc after init.rc and
+# copies overlay.d/sbin/* into its tmpfs). On the first boot after a wipe it
+# re-establishes adb_enabled + :5555, this PC's adb key, permanent root for the
+# adb shell uid, the provisioning flags, and reinstalls jio-fixes + the Magisk
+# app once. Every step is idempotent, so it is harmless on a healthy box.
+#
+# The work itself is scripts/bake_adb_boot.ps1: it dumps the slot, injects,
+# repacks, round-trip verifies, pulls a signed-off backup, and only then writes.
+step_bake_boot() {
+    hr "STEP 8b — BAKE THE RESET-SURVIVAL PAYLOAD INTO boot_<slot>"
+    require_device || return 1
+
+    local slot
+    slot="$(dev_getprop ro.boot.slot_suffix)"
+    [ -z "$slot" ] && slot="_a"
+
+    say "What a factory reset destroys, and what survives:"
+    say "  survives : bootloader unlock (env), SELinux permissive (env),"
+    say "             Magisk in boot${slot}"
+    say "  destroyed: Magisk app, root grants, all modules, adb_keys, all settings,"
+    say "             and ADB comes back OFF"
+    say ""
+    say "Baking the payload makes the first boot after a wipe:"
+    say "  * turn ADB back on at :5555            (no Step 1 captive portal)"
+    say "  * pre-authorise this PC's adb key      (no on-screen prompt)"
+    say "  * grant the adb shell permanent root   (no Magisk app, no tap)"
+    say "  * skip the setup/provisioning gate"
+    say "  * reinstall jio-fixes and the Magisk app once"
+    say ""
+    say "  target : /dev/block/by-name/boot${slot}  (ACTIVE slot only)"
+    say "  backup : backups/bake_adb_boot/ is written before anything is flashed"
+    say ""
+    warn "Security: this PC then gets promptless root on the box over the LAN."
+    warn "Use it on a trusted network only, and undo with bake_adb_boot.ps1 -Revert."
+    say ""
+    warn "Not verified by a real factory reset yet: do one throwaway reset before"
+    warn "relying on it."
+    say ""
+
+    local ps="$REPO_ROOT/scripts/bake_adb_boot.ps1"
+    [ -f "$ps" ] || { err "Missing scripts/bake_adb_boot.ps1"; return 1; }
+    if ! command -v powershell.exe >/dev/null 2>&1; then
+        err "This step drives Windows PowerShell (it repacks the boot image on the PC)."
+        err "Run it by hand: powershell -ExecutionPolicy Bypass -File scripts\\bake_adb_boot.ps1"
+        return 1
+    fi
+
+    require_root || return 1
+
+    local -a psargs
+    psargs=(-NoLogo -NoProfile -ExecutionPolicy Bypass -File "$(native_path "$ps")")
+    if [ -n "${TARGET:-}" ]; then
+        psargs+=(-Device "$TARGET")
+    fi
+
+    say "Preparing the patched image first; it writes nothing until you type"
+    say "'flash' at the prompt below."
+    say ""
+    local rc
+    powershell.exe "${psargs[@]}"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        err "Payload bake did not finish (exit $rc)."
+        warn "If the log above does not say FLASH_DONE, boot${slot} was not modified."
+        return 1
+    fi
+
+    ok "Survival payload baked into boot${slot}."
+    say "It is re-asserted on every boot. Check it after a reboot with:"
+    say "  adb shell cat /data/local/tmp/boot_payload.log"
+    return 0
+}
+
+# =============================================================================
 # STEP 9 — root post-setup
 # =============================================================================
 step_post_setup() {
@@ -3162,6 +3270,21 @@ step_verify() {
     vcheck "Magisk responds" "MAGISK" "su -c 'magisk -v'"
 
     say ""
+    say "-- Reset-survival payload --"
+    local payload_log
+    payload_log="$(adb_t shell "su -c 'tail -n 5 /data/local/tmp/boot_payload.log'" 2>/dev/null | tr -d '\r')"
+    if printf '%s' "$payload_log" | grep -q 'boot payload done'; then
+        printf '  %sOK%s   payload baked and ran on this boot\n' "$C_GRN" "$C_RESET"
+        PASS=$((PASS + 1))
+    elif [ -n "$payload_log" ]; then
+        printf '  %sFAIL%s payload log present but its last run did not finish\n' "$C_RED" "$C_RESET"
+        printf '       see: adb shell su -c "cat /data/local/tmp/boot_payload.log"\n'
+        FAIL=$((FAIL + 1))
+    else
+        printf '  %sSKIP%s no boot payload baked (option X)\n' "$C_YEL" "$C_RESET"
+    fi
+
+    say ""
     say "-- Home / provisioning --"
     vcheck "user_setup_complete=1" "1" settings get secure user_setup_complete
     vcheck "device_provisioned=1" "1" settings get global device_provisioned
@@ -3218,7 +3341,7 @@ step_verify() {
     say "-- Debloat (safe list) --"
     # Expected state: not active. Disabled, uninstalled or hidden all count as
     # done; only "installed AND enabled" is a failure.
-    for p in com.rjil.jiobtsetting com.rjil.jiostbsetting; do
+    for p in com.rjil.jiobtsetting com.rjil.jiostbsetting com.jio.stb.jioservice; do
         if pkg_not_active "$p"; then
             if pkg_disabled "$p"; then
                 printf '  %sOK%s   %s disabled\n' "$C_GRN" "$C_RESET" "$p"
@@ -3399,6 +3522,13 @@ guided_run() {
     step_flash_boot || { warn "Stopping at flash."; return 1; }
     say ""
     warn "Grant Shell root in Magisk -> Superuser, then press Enter."
+    pause
+
+    say ""
+    say ">>> PHASE 6b: bake the reset-survival payload"
+    if yn 'Bake the ADB/root payload into boot<slot> so a factory reset is cheap? [Y/n]: ' 'Y'; then
+        step_bake_boot || warn "Payload bake failed or was cancelled; boot<slot> unchanged."
+    fi
     pause
 
     say ""
@@ -3686,6 +3816,7 @@ menu() {
    7  Post-setup (ATV Launcher + Debloat + GApps + jio-fixes)
    8  Voice search -> SmartTube bridge
    9  Snappy pack (apply / revert)
+   X  Bake reset-survival payload into boot<slot>
 EOF
         printf '\n  %sDevice & Utilities%s  (Recommended after Step 9: V, P, K)\n' "$C_BLD" "$C_RESET"
         cat <<'EOF'
@@ -3714,6 +3845,7 @@ EOF
             7) step_post_setup ;;
             8) step_voice_bridge ;;
             9) step_snappy ;;
+            x|X) step_bake_boot ;;
             s|S) step_status ;;
             c|C) step_choose_target ;;
             v|V) step_verify ;;

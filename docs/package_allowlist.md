@@ -19,7 +19,6 @@ These packages control Bluetooth remote, UI overlays, and settings. Do not disab
 | `com.jio.stb.rcuupdate` | Remote firmware update mechanism |
 | `com.jio.stb.settings.provider.overlay` | Settings ContentProvider |
 | `com.jio.tvsettings.overlay` | TV settings pages |
-| `com.jio.stb.jioservice` | Background Jio service used by the settings/remote stack |
 | `com.iwedia.bluetoothconnectionservice` | Bluetooth connection service for the BLE remote |
 
 To re-enable any of these after accidentally disabling:
@@ -58,6 +57,7 @@ Use `adb shell pm disable-user --user 0 <package>` for all of these.
 | `com.jio.smartmemorymanager` | Jio RAM manager |
 | `com.jio.stbadservice` | Jio ad service |
 | `com.jio.stb.remotediagnose` | Remote diagnostics (ISP access) |
+| `com.jio.stb.jioservice` | Jio STB background service / telemetry endpoint. Not used by ATV Settings or the BLE remote — disabled on this box with both working |
 | `com.jio.stb.tifextn` | TV Input Framework extension |
 | `com.jio.stbwidget` | Jio STB widget |
 | `com.jio.systemstats` | Jio system telemetry |
@@ -78,6 +78,22 @@ Use `adb shell pm disable-user --user 0 <package>` for all of these.
 | `com.rjil.jiobtsetting` | Jio's own Bluetooth-settings UI (ATV Settings handles BT pairing) |
 | `com.rjil.jiostbsetting` | Jio settings ContentProvider (ATV Settings does not use it) |
 | `com.iwedia.ui.rjio.launcher.reliance` | Old Reliance/Jio FTI launcher |
+
+### AOSP / Google leftovers (idle on this firmware — disabled to shrink the surface)
+| Package | Notes |
+|---|---|
+| `com.google.android.marvin.talkback` | Google TalkBack. The AOSP `com.android.talkback` is already disabled |
+| `com.google.android.backdrop` | Google TV ambient screensaver. `Aerial Views` is the configured dream |
+| `com.android.musicfx` | Equalizer UI, unused on TV |
+| `com.android.bluetoothmidiservice` | BLE-MIDI, no MIDI peripherals here |
+| `com.android.dynsystem` | Dynamic System Updates (DSU) |
+| `com.android.companiondevicemanager` | Watch/companion pairing |
+| `com.android.sharedstoragebackup` | Local backup transport |
+| `com.android.backupconfirm` | Backup confirm dialog |
+| `com.android.wallpaperbackup` | Wallpaper backup (no wallpaper on ATV) |
+| `com.android.htmlviewer` | Only `file://`/`data:` HTML handler — re-enable if a settings license/help link stops opening |
+
+Measured with `ps -A -o RSS,NAME` on `24.2.61`: none of the ten was running, so disabling them frees **no RAM** — they are disabled only to remove attack/update surface. The heavy hitters are `com.android.vending` (~300 MB with `:background`), `com.google.android.tv.remote.service` (~86 MB, keep — see AGENTS §6.1), `com.droidlogic.tvinput` (~85 MB, **do not disable**, serves HDMI1–4) and `com.android.providers.tv` (~88 MB).
 
 ### Jio Media Apps (optional — disable if you use your own apps)
 | Package |

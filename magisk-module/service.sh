@@ -165,7 +165,17 @@ for pkg in \
   com.google.android.feedback \
   com.google.android.syncadapters.calendar \
   com.android.providers.calendar \
-  com.android.music
+  com.android.music \
+  com.google.android.marvin.talkback \
+  com.google.android.backdrop \
+  com.android.musicfx \
+  com.android.bluetoothmidiservice \
+  com.android.dynsystem \
+  com.android.companiondevicemanager \
+  com.android.sharedstoragebackup \
+  com.android.backupconfirm \
+  com.android.wallpaperbackup \
+  com.android.htmlviewer
 do
   if pkg_in "$ALL_PKGS" "$pkg" && ! pkg_in "$DISABLED_PKGS" "$pkg"; then
     pm disable-user --user 0 "$pkg" 2>/dev/null || true

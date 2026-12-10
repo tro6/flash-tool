@@ -29,14 +29,18 @@ If you ran the upstream `1CLICK_POST_ADB_SETUP` kit ([`jiostb`](https://github.c
 
 ## 2. Packages Explicitly Re-Enabled / Protected
 
-`post_adb_setup.py` itself does not disable these, **but** aggressive debloat scripts and earlier guides often disabled them (which breaks the Bluetooth remote, overlays, and Settings). `jio-fixes.zip` (`service.sh`) explicitly runs `pm enable` on all 10 if any were disabled:
+`post_adb_setup.py` itself does not disable these, **but** aggressive debloat scripts and earlier guides often disabled them (which breaks the Bluetooth remote, overlays, and Settings). `jio-fixes.zip` (`service.sh` §10) explicitly runs `pm enable` on all 9 if any were disabled:
 
 - `com.jio.remote.btserver` (Bluetooth remote RFCOMM server)
 - `com.jio.sdk` (shared Jio hardware SDK)
 - `com.jio.doubletaphome.overlay`, `com.jio.overlay.common`, `com.jio.stb.bluetooth.profile.overlay`, `com.jio.stb.settings.provider.overlay`, `com.jio.tvsettings.overlay`
 - `com.jio.stb.rcuupdate` (remote firmware updater)
-- `com.jio.stb.jioservice`
 - `com.iwedia.bluetoothconnectionservice`
+
+> [!NOTE]
+> `com.jio.stb.jioservice` is **not** in that protected set — `service.sh` §9 disables it on every boot
+> (Jio's STB service/telemetry endpoint; ATV Settings and the BLE remote do not use it). It is in
+> `DISABLE_PKGS`, `CRITICAL_PKGS` deliberately leaves it out, and `verify` requires it disabled/absent.
 
 > [!NOTE]
 > This repo's module goes one step further than the reference kit: it **disables**

@@ -33,8 +33,9 @@ universal fallback for other builds.
 - Airtel / Fire TV / Omni remote support (`Vendor_057a_Product_00b7.kl`, Omni handling in overlay).
 - `JioSDKService` `.replace` (current keeps `com.jio.sdk` enabled).
 - New boot animation and `DoubleTapHomeOverlay.apk` (would change remote key mappings).
-- New debloat of `com.jio.remote.btserver`, `com.jio.stb.jioservice`, `com.jio.stb.rcuupdate`
-  (current keeps these enabled).
+- New debloat of `com.jio.remote.btserver` (current keeps it enabled — it is the BLE remote server).
+  `com.jio.stb.jioservice`, `com.jio.stb.rcuupdate` and the duplicate `com.jio.rcuupdate` are **not**
+  held back: this module disables all three (see `CHANGELOG.md`).
 - MicBridge accessibility service (explicitly excluded).
 - `com.jio.universalsetup` `irlearn.xml` fix (current disables that package outright).
 

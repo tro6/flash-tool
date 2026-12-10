@@ -1,0 +1,24 @@
+# Baked into boot_<slot> ramdisk by scripts/bake_adb_boot.ps1 (overlay.d/adb_tcp.rc).
+#
+# Magisk concatenates every overlay.d/*.rc AFTER init.rc and replaces ${MAGISKTMP}
+# with its own tmpfs mount (/debug_ramdisk on Android 11). The files in
+# overlay.d/sbin are copied into that tmpfs by magiskinit, so they exist at the
+# first boot after a factory reset, when /data is still empty.
+#
+# Everything below is init-native: nothing here depends on /data, Magisk modules
+# or the Magisk app, which is the whole point.
+
+service adb_bootstrap ${MAGISKTMP}/bootstrap.sh
+    class main
+    user root
+    group root shell system
+    seclabel u:r:magisk:s0
+    oneshot
+    disabled
+
+on early-init
+    setprop service.adb.tcp.port 5555
+
+on property:sys.boot_completed=1
+    setprop service.adb.tcp.port 5555
+    start adb_bootstrap
