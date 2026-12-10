@@ -253,6 +253,7 @@ DISABLE_PKGS=(
     com.rjil.jiostbsetting
     com.jio.universalsetup
     com.jio.store
+    com.jio.yt
     com.jio.screensaver
     com.jio.stb.hotellauncher
     com.jio.appoptimizer
@@ -304,6 +305,8 @@ CURATED_APPS=(
     "ca.dstudio.atvlauncher.pro|atv_launcher_pro.apk|ATV Launcher Pro"
     "org.smarttube.stable|smarttube_stable.apk|SmartTube"
     "com.spotify.tv.android|playstore|Spotify"
+    "com.amazon.amazonvideo.livingroom|playstore|Prime Video"
+    "com.netflix.ninja|playstore|Netflix"
     "com.aurora.store|aurora_store.apk|Aurora Store"
     "com.tcl.browser|browsehere.apk|BrowseHere"
     "com.nuvio.tv|nuvio_tv.apk|Nuvio TV"
@@ -348,6 +351,7 @@ REF_DEBLOAT_PKGS=(
     com.jio.universalsetup
     com.jio.screensaver
     com.jio.store
+    com.jio.yt
     com.jio.stb.catv
     com.jio.stb.hotellauncher
     com.reverie.swalekh.abctv
@@ -395,6 +399,7 @@ ROLLBACK_PKGS=(
     com.jio.screensaver
     com.jio.stb.catv
     com.jio.store
+    com.jio.yt
     com.jio.stb.hotellauncher
     com.jio.tr069client
     com.jio.usbupdate
@@ -3022,7 +3027,7 @@ offer_play_store_app() { # offer_play_store_app <pkg> <label>
 install_curated_apps() {
     local entry pkg file name src
     say "Each missing app is offered on its own. Nothing is downloaded until you say yes."
-    say "Spotify and Aerial Views open in the Play Store on the TV."
+    say "Spotify, Prime Video, Netflix and Aerial Views open in the Play Store on the TV."
     for entry in "${CURATED_APPS[@]}"; do
         IFS='|' read -r pkg file name <<<"$entry"
         if [ "$file" = "playstore" ]; then
@@ -3078,11 +3083,10 @@ apply_privacy_pack() {
     adb_t shell "settings put global ntp_timeout 5000" >/dev/null 2>&1
     adb_t shell "settings put global captive_portal_mode 0" >/dev/null 2>&1
     adb_t shell "settings put global captive_portal_detection_enabled 0" >/dev/null 2>&1
-    info "Encrypted Private DNS (AdGuard DoT)..."
-    adb_t shell "settings put global private_dns_mode hostname" >/dev/null 2>&1
-    adb_t shell "settings put global private_dns_specifier dns.adguard-dns.com" >/dev/null 2>&1
-    ok "Private DNS -> dns.adguard-dns.com; NTP -> time.google.com."
-    warn "If your network blocks DoT, set private_dns_mode back to 'opportunistic'."
+    info "Private DNS automatic mode (avoids hard-failing internet checks when a DoT host is unreachable)..."
+    adb_t shell "settings put global private_dns_mode opportunistic" >/dev/null 2>&1
+    adb_t shell "settings delete global private_dns_specifier" >/dev/null 2>&1
+    ok "Private DNS -> Automatic; NTP -> time.google.com."
 }
 
 apply_rename() {
@@ -3120,6 +3124,24 @@ restore_launcher_profile() {
     adb_t shell "cmd package set-home-activity --user 0 ca.dstudio.atvlauncher.pro/ca.dstudio.atvlauncher.screens.launcher.LauncherActivity" >/dev/null 2>&1
     adb_t shell "input keyevent 3" >/dev/null 2>&1
     ok "Launcher profile restored — check the TV for wallpaper/widgets."
+}
+
+backup_launcher_profile() {
+    local out="$TOOLS_DIR/backup.atvl"
+    if ! pkg_installed ca.dstudio.atvlauncher.pro; then
+        err "ATV Launcher Pro is not installed."
+        return 1
+    fi
+    info "Opening ATV Launcher Pro. Use its Backup/Export option and save as /sdcard/backup.atvl."
+    adb_t shell "am start -n ca.dstudio.atvlauncher.pro/ca.dstudio.atvlauncher.screens.launcher.LauncherActivity" >/dev/null 2>&1 || true
+    read -r -p "After exporting the profile (including its wallpaper, if offered) to /sdcard/backup.atvl, press Enter... " _ || true
+    mkdir -p "$TOOLS_DIR"
+    if ! adb_t pull /sdcard/backup.atvl "$out" >/dev/null 2>&1 || [ ! -s "$out" ]; then
+        err "Could not retrieve /sdcard/backup.atvl. Export it from the launcher and retry."
+        return 1
+    fi
+    ok "Launcher profile saved to tools/backup.atvl; recovery will offer it after a reset."
+    info "If the launcher export includes the selected wallpaper, it will return with that profile."
 }
 
 apply_screensaver() {
@@ -3182,13 +3204,14 @@ step_curated_pack() {
         say ""
         say "  1) Install curated apps (asked one by one; nothing downloads until you say yes)"
         say "  2) Permissions / AppOps for launcher + Aurora"
-        say "  3) Privacy: NTP fix, captive portal off, AdGuard Private DNS"
+        say "  3) Privacy: NTP fix, captive portal off, Private DNS automatic"
         say "  4) Rename device to 'Android TV' (BT / LAN / Cast)"
         say "  5) Restore ATV Launcher Pro profile (backup.atvl)"
         say "  6) Screensaver (Aerial Views) + sleep timeouts"
         say "  7) All of the above"
         say "  8) Reference debloat profile (aggressive, root only)"
         say "  9) Google keyboard (Gboard) — install & set as default IME"
+        say " 10) Back up launcher profile / wallpaper to tools/backup.atvl"
         say "  0) Back"
         c="$(ask 'Choice: ' '0')"
         case "$c" in
@@ -3208,6 +3231,7 @@ step_curated_pack() {
                 ;;
             8) apply_reference_debloat ;;
             9) install_gboard || true ;;
+            10) backup_launcher_profile ;;
             0) return 0 ;;
             *) warn "Invalid choice: $c" ;;
         esac
@@ -3648,8 +3672,18 @@ push_keys_conf() { # push_keys_conf <local keys.conf>
     push_file "$tmp" "$TVKEYS_REMOTE_CONF" || return 1
     info "Starting TV Keys..."
     adb_t shell "$TVKEYS_BIN start" 2>&1 | tr -d '\r' | tee_log | tail -n 4 || true
+    keep_tvkeys_alive
     ok "Pushed keys.conf to $TVKEYS_REMOTE_CONF."
     return 0
+}
+
+keep_tvkeys_alive() {
+    # Android cannot make a regular app impossible to stop, but these exempt it
+    # from Doze/background limits so its key daemon is less likely to be killed.
+    adb_t shell "cmd deviceidle whitelist +$TVKEYS_PKG" >/dev/null 2>&1 || true
+    adb_t shell "appops set $TVKEYS_PKG RUN_IN_BACKGROUND allow" >/dev/null 2>&1 || true
+    adb_t shell "appops set $TVKEYS_PKG RUN_ANY_IN_BACKGROUND allow" >/dev/null 2>&1 || true
+    info "TV Keys exempted from Doze and background limits (Android can still force-stop apps manually)."
 }
 
 edit_keys_conf() { # edit_keys_conf <path>
@@ -3774,6 +3808,7 @@ Menu (interactive):
    P  Curated TV apps + privacy pack (reference kit)
    K  Configure remote keys (TV Keys)
    B  Rollback to stock Jio
+   F  Recover after factory reset (already unlocked + patched)
    G  Guided full run (Steps 1-9)
    0  Exit
 
@@ -3807,28 +3842,21 @@ menu() {
         printf '%s----------------------------------------------------------%s\n' "$C_CYN" "$C_RESET"
         printf '  %sMain Workflow (Steps 1-9)%s\n' "$C_BLD" "$C_RESET"
         cat <<'EOF'
-   1  Unlock ADB (stock box — Direct Ethernet / Wi-Fi)
-   2  Unlock bootloader + factory reset
-   3  Re-enable ADB after reset + freeze OTA
-   4  SELinux permissive
-   5  Backup partitions + install Magisk
-   6  Verify & flash patched boot
-   7  Post-setup (ATV Launcher + Debloat + GApps + jio-fixes)
-   8  Voice search -> SmartTube bridge
-   9  Snappy pack (apply / revert)
-   X  Bake reset-survival payload into boot<slot>
+   1–9  Individual setup steps (run in order on a stock box)
+   G    Guided full setup (runs Steps 1–9)
+   F    Factory-reset recovery (already unlocked/patched boxes)
+   X    Bake or remove reset-survival payload
 EOF
-        printf '\n  %sDevice & Utilities%s  (Recommended after Step 9: V, P, K)\n' "$C_BLD" "$C_RESET"
+        printf '\n  %sOther options%s  (all original features remain available)\n' "$C_BLD" "$C_RESET"
         cat <<'EOF'
-   S  Status & safety pre-flight
-   C  Connect / scan network for STB
-   V  Verify everything
-   R  Reboot (system / recovery / bootloader)
-   E  U-Boot env read-only / relock (guarded)
-   P  Curated TV apps + privacy pack
-   K  Configure remote keys (TV Keys)
-   B  Rollback to stock Jio
-   G  Guided full run (Steps 1-9)
+   S  Check status / safety
+   C  Find or connect to the box
+   V  Verify setup
+   R  Reboot options
+   E  U-Boot environment tools (guarded)
+   P  Apps, Play Store picks + privacy settings
+   K  Remote key mappings (TV Keys)
+   B  Roll back to stock Jio
    0  Exit
 EOF
         printf '%s----------------------------------------------------------%s\n' "$C_CYN" "$C_RESET"
@@ -3854,6 +3882,17 @@ EOF
             p|P) step_curated_pack ;;
             k|K) step_configure_keys ;;
             b|B) step_rollback ;;
+            f|F)
+                local recovery_script="$REPO_ROOT/scripts/recover_after_factory_reset.sh"
+                if [ -f "$recovery_script" ]; then
+                    local -a recovery_args=()
+                    [ -n "$TARGET" ] && recovery_args+=(--ip "${TARGET%:5555}")
+                    [ -n "$ADB" ] && recovery_args+=(--adb "$ADB")
+                    bash "$recovery_script" "${recovery_args[@]}"
+                else
+                    err "Missing scripts/recover_after_factory_reset.sh"
+                fi
+                ;;
             g|G) guided_run ;;
             0|q|Q)
                 if is_windows_shell && [ -f "$ETH_STATE_FILE" ]; then

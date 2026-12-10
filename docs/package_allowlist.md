@@ -96,6 +96,11 @@ Use `adb shell pm disable-user --user 0 <package>` for all of these.
 Measured with `ps -A -o RSS,NAME` on `24.2.61`: none of the ten was running, so disabling them frees **no RAM** — they are disabled only to remove attack/update surface. The heavy hitters are `com.android.vending` (~300 MB with `:background`), `com.google.android.tv.remote.service` (~86 MB, keep — see AGENTS §6.1), `com.droidlogic.tvinput` (~85 MB, **do not disable**, serves HDMI1–4) and `com.android.providers.tv` (~88 MB).
 
 ### Jio Media Apps (optional — disable if you use your own apps)
+
+The main debloat and the `jio-fixes` boot module disable `com.jio.yt` and
+`com.jio.store` on every boot. The rollback-to-stock-Jio menu option enables
+these again intentionally.
+
 | Package |
 |---|
 | `com.jio.media.livetv` |

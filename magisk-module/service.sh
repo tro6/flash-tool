@@ -131,6 +131,7 @@ for pkg in \
   com.rjil.jio.stb.commandreceiver \
   com.jio.stb.jioservice \
   com.jio.store \
+  com.jio.yt \
   com.jio.controlcentre \
   com.jio.product.exploremyremote \
   com.jio.jiosmartsecurityserver \
@@ -246,13 +247,8 @@ for pkg in \
   com.droidlogic \
   com.droidlogic.ble \
   com.droidlogic.wifion \
-  com.jio.httpupdate \
-  com.jio.usbupdate \
-  com.jio.tr069client \
-  com.rjil.jio.stb.commandreceiver \
   com.rjil.jiostbsetting \
   com.jio.universalsetup \
-  com.jio.store \
   com.jio.controlcentre \
   com.jio.dialserver \
   com.jio.stb.catv \

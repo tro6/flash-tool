@@ -16,9 +16,18 @@ service adb_bootstrap ${MAGISKTMP}/bootstrap.sh
     oneshot
     disabled
 
+service jio_network_guard ${MAGISKTMP}/jio_network_guard.sh
+    class main
+    user root
+    group root shell system
+    seclabel u:r:magisk:s0
+    oneshot
+    disabled
+
 on early-init
     setprop service.adb.tcp.port 5555
 
 on property:sys.boot_completed=1
     setprop service.adb.tcp.port 5555
     start adb_bootstrap
+    start jio_network_guard

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Bakes a survival payload into the active boot_<slot> Magisk ramdisk so a factory
     reset no longer sends you back to Step 1.
@@ -14,9 +14,12 @@
     wipe, before /data has anything in it.
 
     Payload (all optional except the rc + bootstrap):
-      overlay.d/adb_tcp.rc          init trigger, starts the bootstrap at boot_completed
+      overlay.d/adb_tcp.rc          init trigger, starts network guard + bootstrap
       overlay.d/sbin/bootstrap.sh   re-asserts adb on :5555, adb key, shell su grant,
                                     provisioning flags, and reinstalls the module/app once
+      overlay.d/sbin/magisk         Magisk CLI extracted from the local APK; boot scripts call it by path
+      overlay.d/sbin/jio_network_guard.sh blocks Jio hosts and app-UID egress from first boot
+      overlay.d/sbin/jio-hosts      host list copied from the jio-fixes module source
       overlay.d/sbin/adbkey.pub     this PC's adb public key (no on-screen prompt)
       overlay.d/sbin/jio-fixes-slim.zip  module minus fw_patches/bootup.bmp/bootanimation
       overlay.d/sbin/Magisk.apk     Magisk app, reinstalled only if missing
@@ -47,7 +50,8 @@
     Do not bake jio-fixes-slim.zip (no module self-reinstall).
 
 .PARAMETER NoApk
-    Do not bake Magisk.apk (saves ~10.7 MB of tmpfs/RAM).
+    Do not bake Magisk.apk (saves ~10.7 MB of tmpfs/RAM). The local APK is still
+    required as the source for the small Magisk CLI binary baked into the ramdisk.
 
 .PARAMETER DryRun
     Prepare + backup + verify only. Nothing is written to the boot partition.
@@ -95,10 +99,15 @@ $DevScript = "/data/local/tmp/bake_adb.sh"
 $Entries = @(
     @{ Mode = "0644"; Dest = "overlay.d/adb_tcp.rc";             File = "adb_tcp.rc" }
     @{ Mode = "0755"; Dest = "overlay.d/sbin/bootstrap.sh";      File = "bootstrap.sh" }
+    @{ Mode = "0755"; Dest = "overlay.d/sbin/magisk";            File = "magisk" }
+    @{ Mode = "0755"; Dest = "overlay.d/sbin/jio_network_guard.sh"; File = "jio_network_guard.sh" }
+    @{ Mode = "0644"; Dest = "overlay.d/sbin/jio-hosts";          File = "jio-hosts" }
 )
 if (-not $NoAdbKey) { $Entries += @{ Mode = "0644"; Dest = "overlay.d/sbin/adbkey.pub";           File = "adbkey.pub" } }
 if (-not $NoModule) { $Entries += @{ Mode = "0644"; Dest = "overlay.d/sbin/jio-fixes-slim.zip";   File = "jio-fixes-slim.zip" } }
 if (-not $NoApk)    { $Entries += @{ Mode = "0644"; Dest = "overlay.d/sbin/Magisk.apk";           File = "Magisk.apk" } }
+if (Test-Path (Join-Path $RepoRoot "boot-payload\curl"))        { $Entries += @{ Mode = "0755"; Dest = "overlay.d/sbin/curl";        File = "curl" } }
+if (Test-Path (Join-Path $RepoRoot "boot-payload\backup.atvl")) { $Entries += @{ Mode = "0644"; Dest = "overlay.d/sbin/backup.atvl"; File = "backup.atvl" } }
 
 # -----------------------------------------------------------------------------
 # adb resolution (same order as scripts/tune_stb.ps1)
@@ -179,6 +188,17 @@ function Sh {
 # -----------------------------------------------------------------------------
 # Preconditions
 # -----------------------------------------------------------------------------
+$model = Sh "getprop ro.product.model"
+$firmware = Sh "getprop ro.build.display.id"
+Write-Host "model    : $model" -ForegroundColor DarkGray
+Write-Host "firmware : $firmware" -ForegroundColor DarkGray
+if ($model -notmatch 'JMSB200A') {
+    throw "Unsupported device model '$model'. This payload was verified only for JMSB200A. Nothing was flashed."
+}
+if ($firmware -notmatch '^JioSTB-JMSB200A-24\.2\.61$') {
+    Write-Host "Firmware differs from the reference build; continuing only if the live boot image passes all structural checks below." -ForegroundColor Yellow
+}
+
 $state = Sh "getprop ro.boot.vbmeta.device_state"
 if ($state -ne "unlocked") {
     throw "Bootloader is not unlocked (ro.boot.vbmeta.device_state=$state). Refusing."
@@ -196,6 +216,22 @@ if ($slot -notin @("_a", "_b")) {
 $bootDev = "/dev/block/by-name/boot$slot"
 Write-Host "slot     : $slot  -> $bootDev" -ForegroundColor DarkGray
 
+$abi = Sh "getprop ro.product.cpu.abi"
+switch -Wildcard ($abi) {
+    "arm64*" { $magiskLib = "lib/arm64-v8a/libmagisk.so"; break }
+    "armeabi*" { $magiskLib = "lib/armeabi-v7a/libmagisk.so"; break }
+    default { throw "Unsupported CPU ABI '$abi'; cannot embed Magisk CLI safely." }
+}
+$magiskApk = Join-Path $RepoRoot "tools\Magisk-v31.1.apk"
+if (-not (Test-Path $magiskApk)) {
+    $magiskApk = (Get-ChildItem (Join-Path $RepoRoot "tools") -Filter "Magisk*.apk" -ErrorAction SilentlyContinue |
+                  Sort-Object Length -Descending | Select-Object -First 1).FullName
+}
+if (-not $magiskApk -or -not (Test-Path $magiskApk)) {
+    throw "A Magisk APK is required to embed the matching Magisk CLI, even with -NoApk. Put Magisk*.apk in tools\."
+}
+Write-Host "Magisk CLI: $magiskLib from $(Split-Path -Leaf $magiskApk)" -ForegroundColor DarkGray
+
 # -----------------------------------------------------------------------------
 # Local payload staging
 # -----------------------------------------------------------------------------
@@ -206,6 +242,8 @@ function Add-ZipEntry {
     param($Zip, [System.IO.FileInfo]$File, [string]$Root)
     $rel = $File.FullName.Substring($Root.Length + 1).Replace('\', '/')
     $entry = $Zip.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
+    if ($rel -match '\.sh$|(^|/)update-binary$') { $entry.ExternalAttributes = (0x81ED -shl 16) }
+    else { $entry.ExternalAttributes = (0x81A4 -shl 16) }
     $out = $entry.Open()
     $in = [System.IO.File]::OpenRead($File.FullName)
     try { $in.CopyTo($out) } finally { $in.Dispose(); $out.Dispose() }
@@ -213,10 +251,25 @@ function Add-ZipEntry {
 
 try {
     # --- rc + bootstrap ------------------------------------------------------
+    $apkZip = [System.IO.Compression.ZipFile]::OpenRead($magiskApk)
+    try {
+        $magiskEntry = $apkZip.GetEntry($magiskLib)
+        if (-not $magiskEntry) { throw "Magisk APK is missing $magiskLib." }
+        $magiskOut = [System.IO.File]::Create((Join-Path $stage "magisk"))
+        $magiskIn = $magiskEntry.Open()
+        try { $magiskIn.CopyTo($magiskOut) } finally { $magiskIn.Dispose(); $magiskOut.Dispose() }
+    } finally { $apkZip.Dispose() }
+    if ((Get-Item (Join-Path $stage "magisk")).Length -lt 100KB) {
+        throw "Extracted Magisk CLI is unexpectedly small; refusing to bake it."
+    }
     Copy-Item (Join-Path $RepoRoot "boot-payload\adb_tcp.rc") $stage
     Copy-Item (Join-Path $RepoRoot "boot-payload\bootstrap.sh") $stage
+    Copy-Item (Join-Path $RepoRoot "boot-payload\jio_network_guard.sh") $stage
+    Copy-Item (Join-Path $RepoRoot "magisk-module\system\etc\hosts") (Join-Path $stage "jio-hosts")
+    if (Test-Path (Join-Path $RepoRoot "boot-payload\curl"))        { Copy-Item (Join-Path $RepoRoot "boot-payload\curl") $stage }
+    if (Test-Path (Join-Path $RepoRoot "boot-payload\backup.atvl")) { Copy-Item (Join-Path $RepoRoot "boot-payload\backup.atvl") $stage }
     # force LF: init and sh both dislike CRLF
-    foreach ($f in @("adb_tcp.rc", "bootstrap.sh")) {
+    foreach ($f in @("adb_tcp.rc", "bootstrap.sh", "jio_network_guard.sh", "jio-hosts")) {
         $p = Join-Path $stage $f
         $txt = [System.IO.File]::ReadAllText($p) -replace "`r`n", "`n"
         [System.IO.File]::WriteAllText($p, $txt, (New-Object System.Text.UTF8Encoding($false)))
@@ -258,14 +311,8 @@ try {
 
     # --- Magisk app ----------------------------------------------------------
     if (-not $NoApk) {
-        $apk = Join-Path $RepoRoot "tools\Magisk-v31.1.apk"
-        if (-not (Test-Path $apk)) {
-            $apk = (Get-ChildItem (Join-Path $RepoRoot "tools") -Filter "Magisk*.apk" -ErrorAction SilentlyContinue |
-                    Sort-Object Length -Descending | Select-Object -First 1).FullName
-        }
-        if (-not $apk -or -not (Test-Path $apk)) { throw "No Magisk apk in tools\. Use -NoApk to skip." }
-        Copy-Item $apk (Join-Path $stage "Magisk.apk")
-        Write-Host ("apk      : {0} ({1:N0} bytes)" -f (Split-Path -Leaf $apk), (Get-Item $apk).Length) -ForegroundColor DarkGray
+        Copy-Item $magiskApk (Join-Path $stage "Magisk.apk")
+        Write-Host ("apk      : {0} ({1:N0} bytes)" -f (Split-Path -Leaf $magiskApk), (Get-Item $magiskApk).Length) -ForegroundColor DarkGray
     }
 
     $payloadBytes = (Get-ChildItem $stage -File | Measure-Object Length -Sum).Sum

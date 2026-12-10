@@ -9,9 +9,11 @@ This document records the exact, verified configuration, conservative workflow, 
 - **Bootloader & SELinux:** `ro.boot.vbmeta.device_state=unlocked` (`orange`), `getenforce=Permissive`
 - **Root:** **Magisk `v31.1`** (`31.1:MAGISK:R`) flashed to `boot_a` only (`boot_b` untouched stock)
 - **Backups (`backup_24.2.61/`):** SHA-256 verified stock `boot_a.img`, `boot_b.img`, `vbmeta_a.img`, `vbmeta_b.img`, `env.img`, plus `magisk_patched_boot_a.img`
-- **Boot payload (reset survival, §7):** `boot_a` also carries `overlay.d/adb_tcp.rc` +
-  `overlay.d/sbin/{bootstrap.sh, adbkey.pub, jio-fixes-slim.zip, Magisk.apk}`, flashed and
-  reboot-verified on 2026-12-10. Rollback image:
+- **Boot payload (reset survival, §7):** `boot_a` carries `overlay.d/adb_tcp.rc` +
+  `overlay.d/sbin/{bootstrap.sh, jio_network_guard.sh, adbkey.pub, jio-fixes-slim.zip, Magisk.apk}`, flashed and
+  reboot-verified on 2026-12-10. The first reset-recovery run exposed that its init script could not
+  resolve the Magisk CLI and could not write `/system/etc/hosts`; the updated source now embeds the
+  CLI and bind-mounts the hosts list, but those additions have not yet been baked to the device. Rollback image:
   `backups/bake_adb_boot/boot_a_pre_20261210_141323.img` (SHA-256 `E1F3F200…`) — the exact
   pre-payload `boot_a`.
 - **Magisk Modules:**
@@ -33,7 +35,7 @@ This document records the exact, verified configuration, conservative workflow, 
   - OTA / remote command: `com.jio.httpupdate`, `com.jio.usbupdate`, `com.jio.tr069client`, `com.rjil.jio.stb.commandreceiver`, `com.jio.universalsetup`
   - Voice / vendor UI: `com.android.app.jio.voiceassist`, `com.google.android.tungsten.setupwraith`, `com.droidlogic.mictoggle`
   - Jio bloat: `com.jio.product.exploremyremote`, `com.omni.sci`, `com.jio.jiosmartsecurityserver`, `com.omni.touchclient`, `com.android.talkback`, `com.netflix.partnertoken`, `com.reverie.swalekh.abctv`, `com.omni.simplesetup`, `com.jio.stbwidget`, `com.jio.controlcentre`, `com.jio.stb.tifextn`, `com.rjl.mobileremote.receiver`, `com.jio.dialserver`, `com.jio.stb.catv`, `com.jiostb.fti`, `com.media.jio.sso.stb`, **`com.jio.stb.jioservice`**
-  - Background/telemetry/app-store slop: `com.jio.store`, `com.jio.screensaver`, `com.jio.stb.hotellauncher`, `com.jio.appoptimizer`, `com.jio.backgroundscheduler`, `com.jio.smartmemorymanager`, `com.jio.systemstats`, `com.jio.bioscopecontentservice`, `com.jio.adc.aka`, `com.jio.adc.embedded`, `com.jio.stb.remotediagnose`, `com.jio.stbadservice`, `com.rjil.podlogservice`, `com.aksys.jiogamepad`, `com.teamviewer.quicksupport.addon.jio_stb`
+  - Background/telemetry/app-store slop: `com.jio.store`, `com.jio.yt`, `com.jio.screensaver`, `com.jio.stb.hotellauncher`, `com.jio.appoptimizer`, `com.jio.backgroundscheduler`, `com.jio.smartmemorymanager`, `com.jio.systemstats`, `com.jio.bioscopecontentservice`, `com.jio.adc.aka`, `com.jio.adc.embedded`, `com.jio.stb.remotediagnose`, `com.jio.stbadservice`, `com.rjil.podlogservice`, `com.aksys.jiogamepad`, `com.teamviewer.quicksupport.addon.jio_stb`
   - AOSP/Google leftovers (all idle on `24.2.61` — measured 0 MB RSS, disabled purely to shrink the surface): `com.google.android.marvin.talkback` (Google TalkBack; the AOSP `com.android.talkback` is already off), `com.google.android.backdrop` (ambient screensaver — `Aerial Views` is the configured dream), `com.android.musicfx`, `com.android.bluetoothmidiservice`, `com.android.dynsystem`, `com.android.companiondevicemanager`, `com.android.sharedstoragebackup`, `com.android.backupconfirm`, `com.android.wallpaperbackup`, `com.android.htmlviewer`
 - **AppOps hardening (`service.sh` §7):** `READ/WRITE_CONTACTS`, `READ/WRITE_CALL_LOG`, `READ/SEND/RECEIVE_SMS`, `GET_USAGE_STATS` and `READ_PHONE_STATE` are forced to `ignore` on every Jio/vendor package that must stay installed. `RECORD_AUDIO`, `CAMERA`, `FINE/COARSE_LOCATION` and `SYSTEM_ALERT_WINDOW` are deliberately left at default so the BLE remote's mic, BT scanning and pairing dialogs keep working. `pm revoke` is not usable for this: preinstalled priv-app grants are **system-fixed** and are rejected even for root (`Non-System UID cannot revoke system fixed permission`).
 - **Uninstalled (`/data/app`):** `com.jio.media.livetv`, `com.jio.media.jiotvplus`, and the **real YouTube TV app**
@@ -316,6 +318,9 @@ documented Magisk mechanism — magiskinit concatenates `overlay.d/*.rc` after `
 |---|---|
 | `overlay.d/adb_tcp.rc` | `setprop service.adb.tcp.port 5555` at `early-init`, plus an `adb_bootstrap` oneshot service started at `sys.boot_completed=1` |
 | `overlay.d/sbin/bootstrap.sh` | the work, see below |
+| `overlay.d/sbin/jio_network_guard.sh` | disables Jio update clients, applies per-UID egress rules, and installs the hostname blocklist |
+| `overlay.d/sbin/magisk` | matching `libmagisk.so` extracted from the local APK; invoked by explicit path because init services do not inherit Magisk's shell `PATH` |
+| `overlay.d/sbin/jio-hosts` | host list copied from `magisk-module/system/etc/hosts`; the guard bind-mounts it over the read-only system hosts file |
 | `overlay.d/sbin/adbkey.pub` | this PC's adb public key (`-NoAdbKey` to omit) |
 | `overlay.d/sbin/jio-fixes-slim.zip` | `magisk-module/` **minus** `fw_patches/`, `bootup.bmp`, `system/media/bootanimation.zip`, docs (~1.05 MB). `-NoModule` to omit |
 | `overlay.d/sbin/Magisk.apk` | `tools/Magisk-v31.1.apk` (10.7 MB). `-NoApk` to omit |
@@ -327,10 +332,10 @@ documented Magisk mechanism — magiskinit concatenates `overlay.d/*.rc` after `
 2. appends the baked key to `/data/misc/adb/adb_keys` (`system:shell 0640`) → no
    "Allow USB debugging?" prompt, ever;
 3. `setprop ctl.restart adbd` so the key is loaded immediately;
-4. `magisk --sqlite` upsert `(uid 2000, policy 2, until 0)` → `adb shell su` works with no Magisk
-   app and no tap (a reset leaves `magisk.db` with an empty policy table);
+4. invoke the bundled Magisk CLI by its ramdisk path and upsert `(uid 2000, policy 2, until 0)` →
+   `adb shell su` works with no approval tap (a reset leaves `magisk.db` with an empty policy table);
 5. `user_setup_complete=1` + `device_provisioned=1` → skips the setup/provisioning gate;
-6. `magisk --install-module jio-fixes-slim.zip` **only if** `jio-fixes` is missing, guarded by the
+6. the bundled Magisk CLI installs `jio-fixes-slim.zip` **only if** `jio-fixes` is missing, guarded by the
    marker `/data/adb/.payload_jio_fixes_done` (so a deliberate uninstall stays uninstalled, while a
    reset — which wipes the marker — re-arms it). `customize.sh` still runs, so the Widevine/Cast
    patch, MGM fixer and perms happen exactly as in Step 7;
@@ -385,8 +390,8 @@ adb shell getprop service.adb.tcp.port                                :: 5555
 
 ### 7.4 Size / RAM
 
-`overlay.d/sbin` is a tmpfs, so every baked byte is RAM. Full payload ≈ 11.7 MB (1.05 MB module +
-10.7 MB APK). The repacked image stays exactly `67108864` bytes (magiskboot pads); the boot
+`overlay.d/sbin` is a tmpfs, so every baked byte is RAM. Full payload is about 12.1 MB (1.05 MB module +
+10.7 MB APK + 0.4 MB Magisk CLI, plus small scripts and hosts file). The repacked image stays exactly `67108864` bytes (magiskboot pads); the boot
 partition is 64 MB and the image content is ~30 MB with the full payload, ~19 MB without the APK.
 
 ### 7.5 Security trade-off

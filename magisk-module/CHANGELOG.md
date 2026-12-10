@@ -1,5 +1,14 @@
 # Changelog — jio-fixes hybrid v1.3.2 (versionCode 34)
 
+## Workspace update — keep Jio Store and Jio YT disabled
+
+- Added `com.jio.store` and `com.jio.yt` to the boot-time disable loop and the
+  every-boot disabled-state enforcement loop. Removed them from the AppOps list,
+  which is reserved for installed packages that remain enabled.
+- Added `com.jio.yt` to the menu's normal and reference debloat lists; the menu
+  verifier now expects both Jio apps disabled or absent. The stock-Jio rollback
+  continues to re-enable Store intentionally.
+
 Base: `jio-fixes-current` v1.2 (versionCode 3)
 Source of merged features: `jio-fixes-new` v1.29 (versionCode 31)
 

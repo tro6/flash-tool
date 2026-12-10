@@ -108,7 +108,9 @@ echo "--- Fix 5: Debloated Jio packages (disabled or absent) ---"
 for pkg in \
   com.rjil.jiobtsetting \
   com.rjil.jiostbsetting \
-  com.jio.stb.jioservice
+  com.jio.stb.jioservice \
+  com.jio.store \
+  com.jio.yt
 do
   PRESENT=$($BOX shell pm list packages | grep "^package:${pkg}$" || true)
   DISABLED=$($BOX shell pm list packages -d | grep "^package:${pkg}$" || true)

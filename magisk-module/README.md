@@ -13,6 +13,8 @@ universal fallback for other builds.
 - Current Google Assistant / Katniss voice setup and grants — unchanged.
 - TCP ADB on boot, Jio heartbeat gate, BTRemoteServer iptables drop.
 - AppOps permission hardening and the aggressive debloat + package-restore logic.
+- Boot-time disable enforcement for `com.jio.store` and `com.jio.yt`, along with the other
+  packages in `service.sh`; Bluetooth remote services remain enabled.
 
 ## What was merged from `jio-fixes-new`
 
