@@ -89,6 +89,13 @@ Run **`JIO_STB_MENU.bat`** (which executes `scripts/jio_stb_menu.sh`):
 - **Never `.replace` the 21 Jio `/system/priv-app/` directories blindly** — hiding them via `.replace` breaks the BLE remote's `aml_alsa_input_read` voice stream; keep them as `disabled-user` instead.
 - **Never flash `boot.img` across different firmwares or slots** — always pull and patch the target box's own active slot `boot_<slot>.img` and verify it is `67108864` bytes before `dd`.
 - **Never relock the bootloader** while Magisk or any modified image is flashed (causes AVB brick; burn mode is disabled).
+- **Never let a debloat remove the current Home or the only keyboard.** The stock launcher
+  (`com.iwedia.ui.rjio.launcher.reliance`) and the stock IME must stay enabled until the replacement
+  (ATV Launcher / Gboard) is installed **and verified active**. On a freshly wiped box with no Wi-Fi
+  nothing can install, so a blind debloat leaves a black screen with no way to type a Wi-Fi password.
+  Every disable path (`boot-payload/bootstrap.sh`, `magisk-module/service.sh`, the menu, the recovery
+  script) now resolves Home/IME at runtime, skips them, and rolls the batch back if either disappears;
+  `scripts/fix_home_ime.ps1` restores both on a box that already lost them. See §7.9.
 
 ---
 
@@ -324,6 +331,7 @@ documented Magisk mechanism — magiskinit concatenates `overlay.d/*.rc` after `
 | `overlay.d/sbin/adbkey.pub` | this PC's adb public key (`-NoAdbKey` to omit) |
 | `overlay.d/sbin/jio-fixes-slim.zip` | `magisk-module/` **minus** `fw_patches/`, `bootup.bmp`, `system/media/bootanimation.zip`, docs (~1.05 MB). `-NoModule` to omit |
 | `overlay.d/sbin/Magisk.apk` | `tools/Magisk-v31.1.apk` (10.7 MB). `-NoApk` to omit |
+| `overlay.d/sbin/magisk-env/*` | `busybox`, `magiskboot`, `magiskpolicy`, `magiskinit`, `init-ld`, `util_functions.sh`, `module_installer.sh`, `app_functions.sh`, `boot_patch.sh`, `uninstaller.sh`, `addon.d.sh`, `main.jar` — the files Magisk keeps in `/data/adb/magisk`, extracted from the same APK (~2.6 MB) |
 
 `bootstrap.sh` runs every boot, is fully idempotent, and never aborts the boot:
 
@@ -335,18 +343,39 @@ documented Magisk mechanism — magiskinit concatenates `overlay.d/*.rc` after `
 4. invoke the bundled Magisk CLI by its ramdisk path and upsert `(uid 2000, policy 2, until 0)` →
    `adb shell su` works with no approval tap (a reset leaves `magisk.db` with an empty policy table);
 5. `user_setup_complete=1` + `device_provisioned=1` → skips the setup/provisioning gate;
-6. the bundled Magisk CLI installs `jio-fixes-slim.zip` **only if** `jio-fixes` is missing, guarded by the
-   marker `/data/adb/.payload_jio_fixes_done` (so a deliberate uninstall stays uninstalled, while a
-   reset — which wipes the marker — re-arms it). `customize.sh` still runs, so the Widevine/Cast
-   patch, MGM fixer and perms happen exactly as in Step 7;
-7. `pm install -r -g Magisk.apk` only if the app is missing, guarded by
+6. applies the **whole** `DISABLE_PKGS` debloat list (voice assist, Jio telemetry, Play-store slop,
+   AOSP leftovers …) straight from the ramdisk, so a wipe lands debloated even if the module below
+   cannot be installed. Only packages that are present *and* still enabled are touched; one log line
+   lists what changed. The stock **Home** and the stock **keyboard** are deliberately not in that
+   list and are never removed by it: the loop skips whatever currently answers the Home intent or is
+   the default/only IME, and if a batch ever ends with no Home or no IME it re-enables the whole
+   batch. See 7.9;
+7. **seeds `/data/adb/magisk`** from `overlay.d/sbin/magisk-env` when it is missing. This is what
+   makes `magisk --install-module` work on a wiped box: with an empty `/data/adb/magisk` Magisk
+   aborts with `Incomplete Magisk install` (see 7.8);
+8. the bundled Magisk CLI installs `jio-fixes-slim.zip` when `jio-fixes` is missing **or** when the
+   baked `versionCode` differs from the installed one, guarded by the marker
+   `/data/adb/.payload_jio_fixes_done` (so a deliberate uninstall stays uninstalled, while a reset —
+   which wipes the marker — re-arms it). `customize.sh` still runs, so the Widevine/Cast patch, MGM
+   fixer and perms happen exactly as in Step 7;
+9. `pm install -r -g Magisk.apk` only if the app is missing, guarded by
    `/data/adb/.payload_magisk_apk_done`;
-8. final `ctl.restart adbd`.
+10. final `ctl.restart adbd`, then the self-heal pass (curl): ATV Launcher, **MGM**, Gboard,
+    SmartTube + bridge, tvkeys, BrowseHere, Nuvio, Katniss, and the Play-store picks for
+    Spotify/Prime/Netflix/Aerial Views. Launcher/keyboard swaps happen **after** those installs, via
+    `swap_home_if_ready` / `swap_ime_if_ready` (see 7.9).
 
 **Not** baked, cannot be: `tools/jio-fixes.zip`'s `fw_patches/` (skipped on `24.2.61` anyway),
 `bootup.bmp` (the custom U-Boot splash is already written to `/mnt/vendor/odm_ext`, which survives),
-and **MGM** (165 MB — bigger than the whole boot partition). After a reset the Google stack still
-needs one manual `MGM.zip` flash from the PC.
+and **MGM** (165 MB — bigger than the whole boot partition). MGM is instead fetched **by the box over
+curl** from `https://github.com/tro6/flash-tool/releases/download/v1.0.0/MGM-MindTheGapps-11.0.0-arm-ATV.zip`
+(900 s cap, `-f` so an HTML error page is never treated as a zip) and installed with the now-working
+`magisk --install-module`. Nothing is taken from the PC: every asset in the `v1.0.0` release
+(`atv_launcher_pro`, `ATV_SYTV_Bridge`, `browsehere`, Gboard `.apkm`, Katniss `.apkm`,
+`MaterialFiles-v1.7.5`, `nuvio_tv`, `smarttube_stable`, `tvkeys`, `keys.conf`) is curl'd by the box
+itself, and the self-heal pass waits up to ~2 minutes for Wi-Fi/DHCP before giving up for that boot.
+`aurora_store.apk` is the one deliberate skip (a second store conflicts with Play Store). Module
+staging means the Google stack appears one reboot after the payload's first boot.
 
 ### 7.3 Apply / revert / verify
 
@@ -390,9 +419,10 @@ adb shell getprop service.adb.tcp.port                                :: 5555
 
 ### 7.4 Size / RAM
 
-`overlay.d/sbin` is a tmpfs, so every baked byte is RAM. Full payload is about 12.1 MB (1.05 MB module +
-10.7 MB APK + 0.4 MB Magisk CLI, plus small scripts and hosts file). The repacked image stays exactly `67108864` bytes (magiskboot pads); the boot
-partition is 64 MB and the image content is ~30 MB with the full payload, ~19 MB without the APK.
+`overlay.d/sbin` is a tmpfs, so every baked byte is RAM. Full payload is about 20.6 MB (1.05 MB module
++ 10.7 MB APK + 0.4 MB Magisk CLI + 2.6 MB `magisk-env` seed + curl/backup.atvl, plus small scripts and
+hosts file). The repacked image stays exactly `67108864` bytes (magiskboot pads); the boot partition is
+64 MB and the image content is ~39 MB with the full payload, ~28 MB without the APK.
 
 ### 7.5 Security trade-off
 
@@ -433,4 +463,123 @@ on a `/data` that is completely empty at first boot.
 script, the equivalent is `setprop ctl.restart adbd`, which works both from a shell and from an
 init-started service. `bootstrap.sh` uses only the `ctl.restart` form.
 
+### 7.8 Bug found 2026-12-11: "Incomplete Magisk install" disabled the whole reset path
 
+A factory reset left the box *not* debloated (voice assist, Jio store/telemetry and the rest still
+running) and with **no Play Store**: `com.android.vending` was simply absent. Root cause found in the
+boot log (`/data/local/tmp/boot_payload.log`):
+
+```
+2015-01-01 00:02:45 installing jio-fixes from payload (/debug_ramdisk/jio-fixes-slim.zip)
+Incomplete Magisk install
+2015-01-01 00:02:45 WARN: magisk --install-module failed
+```
+
+`magisk --install-module` (Magisk v31) refuses to run unless `/data/adb/magisk` exists, holds
+`util_functions.sh` and has an executable `busybox` there — with `/data` freshly wiped that directory
+is **empty** until the Magisk app is opened by hand, so:
+
+- `jio-fixes` never installed ⇒ the 56-package debloat list, AppOps hardening and the `.replace`
+  overlays never ran (only the payload's own short list of 8 packages did);
+- `MGM` (GApps/Play Store) never installed ⇒ no Play Store, and since the Play-store pick loop is
+  gated on `com.android.vending`, no Netflix/Spotify/Prime prompts either;
+- the same failure hit the MGM retry inside the self-heal pass, which is why it looked silent.
+
+Fix, both halves already in the scripts above: the payload now **seeds `/data/adb/magisk`** from
+`overlay.d/sbin/magisk-env/` before any `--install-module` call, and it applies the **full debloat
+list itself**, so it no longer depends on the module to be debloated. `bake_adb_boot.ps1` also falls
+back to `/debug_ramdisk/su` and to `magisk-env/magiskboot` so it still works while `/data/adb/magisk`
+is empty.
+
+Verified on the live box (before rebaking): seeding those files, then
+`/debug_ramdisk/magisk --install-module /debug_ramdisk/jio-fixes-slim.zip` prints
+`- Extracting module files … - Done` and stages `modules_update/jio-fixes` instead of aborting.
+Not yet verified end-to-end: a real reboot with the new payload (user flashes/reboots by hand).
+
+### 7.9 Bug found 2026-12-11 (2): the debloat removed the Home and the keyboard
+
+The first boot with the new payload on a **freshly reset, still offline** box came up with no
+launcher and no on-screen keyboard, i.e. nothing to press and no way to type a Wi-Fi password.
+
+Cause: `bootstrap.sh` applied the whole `DISABLE_PKGS` list at step 6, and
+`com.iwedia.ui.rjio.launcher.reliance` was in that list. That is fine in Step 7, where ATV Launcher
+has just been installed, but at boot time the replacement only arrives in the *self-heal* pass —
+which needs `curl`, i.e. internet, i.e. a Wi-Fi network the user cannot join without the keyboard.
+The same "install order" assumption existed in `magisk-module/service.sh`, which disabled the stock
+launcher on every boot regardless of what was installed.
+
+Rule now enforced everywhere (`bootstrap.sh`, `service.sh`, the menu's two debloat loops and
+`recover_after_factory_reset.sh`):
+
+1. the stock launcher and the stock IME are **not** in the blind list;
+2. the list itself is filtered at runtime — nothing that currently answers the Home intent, and
+   nothing that is the default or only IME, is ever disabled (`home_pkg`, `ime_pkgs`,
+   `keep_home_ime`);
+3. the swap is gated: `swap_home_if_ready` re-checks that `cmd package resolve-activity … HOME`
+   actually returns `ca.dstudio.atvlauncher.pro` before touching the stock launcher, and
+   `swap_ime_if_ready` re-checks that `secure default_input_method` is Gboard before touching the
+   stock keyboard; if the check fails the stock package simply stays;
+4. if a batch ever ends with no Home or no IME, the whole batch is rolled back (`pm enable`), and a
+   final step re-enables the snapshot taken at boot (`final: Home='…' ime='…'` lines in the log);
+5. uninstall-era state is recoverable without a re-flash:
+   `powershell -ExecutionPolicy Bypass -File .\scripts\fix_home_ime.ps1` re-enables every IME
+   package (`ime list -a -s`, disabled ones included) plus the stock launcher, then re-selects
+   ATV Launcher / Gboard when they exist.
+
+Reading the payload log after the next reset should show `debloat kept (in use): …`,
+`home: ATV Launcher not installed - stock Home kept` and `ime: Gboard not installed - stock
+keyboard kept` instead of a dead box.
+
+The guard logic is covered by a local, device-free test:
+
+```bash
+bash scripts/tests/test_home_ime_guard.sh
+```
+
+It extracts the real debloat/swap block out of `bootstrap.sh` and runs it against stubbed
+`pm`/`cmd`/`ime`/`settings`/`ip` commands for four states: fresh offline box (stock Home/IME must
+survive), replacements active (stock Home/IME retired), Android rejecting ATV as Home (stock kept),
+and a polluted list that names the live Home/IME (guarded). All four pass.
+
+
+
+### 7.10 Bug found 2026-12-11 (3): the Home readiness probe could never pass
+
+`bootstrap.sh` and `magisk-module/service.sh` decided "is ATV Launcher the Home?" with
+
+```bash
+cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+which answers with the **highest-priority intent filter**, not with the activity the Home button
+opens. A Home chosen with `cmd package set-home-activity` lives in the preferred-activities table,
+and `resolve-activity` ignores it. On this firmware the stock Jio launcher has `priority=2` and ATV
+Launcher `priority=0`, so the probe returned `com.iwedia.ui.rjio.launcher.reliance` **even though
+ATV Launcher was selected and `dumpsys package` showed it as the preferred `MAIN` activity with
+`mAlways=true`**. Result: `home: Home resolves to 'com.iwedia...' - stock launcher kept` on every
+boot, i.e. the guard was safe but permanently unsatisfiable - the stock launcher would never be
+retired.
+
+Fix: `home_pkg()` now reads the preferred-activities record first
+(`dumpsys package` -> `Preferred Activities User 0:` -> `android.intent.action.MAIN:` -> first
+`pkg/cls`) and only falls back to `resolve-activity` when there is no preferred Home. Same probe in
+`service.sh` (`_home_pkg`) for §9b and the last-resort restore. Verified on the live box: the new
+`home_pkg()` returns `ca.dstudio.atvlauncher.pro` while `resolve-activity` still says the stock
+launcher.
+
+Two related fixes in the same pass:
+
+- **`wait_pkg`**: `pm list packages` can still report a package as absent in the same second it was
+  installed - seen in `boot_payload.log` as `self-heal installed ca.dstudio.atvlauncher.pro` followed
+  one second later by `home: ATV Launcher not installed - stock Home kept`. The swap checks now
+  re-read the package list (5 x 2 s) before giving up, and the Home/IME selection is re-verified for
+  ~10 s because the preferred-activity write is not visible to `dumpsys` instantly.
+- **`unzip_bin()`**: the Gboard/Katniss `.apkm` unpack used a hard-coded
+  `/data/adb/magisk/busybox`, which a freshly wiped box does not have yet at self-heal time - the log
+  showed `WARN: could not unpack Gboard apkm` / `... Katniss apkm` and the stock keyboard was
+  therefore correctly (but unnecessarily) kept. It now resolves
+  `/data/adb/magisk/busybox` -> `<payload>/magisk-env/busybox` -> `unzip` on `PATH`.
+
+`scripts/tests/test_home_ime_guard.sh` gained two cases for the probe: a dumpsys block with ATV
+Launcher preferred must win over `resolve-activity`, and an empty dumpsys must fall back to it.
+Both pass together with the four original guard cases.

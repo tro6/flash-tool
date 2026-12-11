@@ -23,6 +23,11 @@
       overlay.d/sbin/adbkey.pub     this PC's adb public key (no on-screen prompt)
       overlay.d/sbin/jio-fixes-slim.zip  module minus fw_patches/bootup.bmp/bootanimation
       overlay.d/sbin/Magisk.apk     Magisk app, reinstalled only if missing
+      overlay.d/sbin/magisk-env/    busybox + magiskboot/magiskpolicy/magiskinit/init-ld
+                                    + util_functions.sh & friends, seeded into
+                                    /data/adb/magisk because a wipe empties it and
+                                    `magisk --install-module` refuses to run without
+                                    it ("Incomplete Magisk install")
 
     Flow (nothing is written to the boot partition before you have a local backup):
       1. prepare -> dump boot<slot>, verify 64 MB + Magisk marker, inject the payload,
@@ -108,6 +113,12 @@ if (-not $NoModule) { $Entries += @{ Mode = "0644"; Dest = "overlay.d/sbin/jio-f
 if (-not $NoApk)    { $Entries += @{ Mode = "0644"; Dest = "overlay.d/sbin/Magisk.apk";           File = "Magisk.apk" } }
 if (Test-Path (Join-Path $RepoRoot "boot-payload\curl"))        { $Entries += @{ Mode = "0755"; Dest = "overlay.d/sbin/curl";        File = "curl" } }
 if (Test-Path (Join-Path $RepoRoot "boot-payload\backup.atvl")) { $Entries += @{ Mode = "0644"; Dest = "overlay.d/sbin/backup.atvl"; File = "backup.atvl" } }
+# /data/adb/magisk seed (see $MagiskEnvEntries): bootstrap.sh copies whatever is
+# missing, which is what makes `magisk --install-module` work after a wipe.
+foreach ($e in $MagiskEnvEntries) {
+    $envMode = if ($e.Name -eq "main.jar") { "0644" } else { "0755" }
+    $Entries += @{ Mode = $envMode; Dest = "overlay.d/sbin/magisk-env/$($e.Name)"; File = "magisk-env/$($e.Name)" }
+}
 
 # -----------------------------------------------------------------------------
 # adb resolution (same order as scripts/tune_stb.ps1)
@@ -205,9 +216,18 @@ if ($state -ne "unlocked") {
 }
 
 $idOut = Sh "su -c id"
+# Root: `su` can be off PATH until /data/adb/magisk has been seeded (it lives in
+# Magisk's tmpfs, /debug_ramdisk, which is not in adbd's PATH). Use whichever
+# form actually returns uid=0 for every later command.
+$Su = "su"
+if ($idOut -notmatch "uid=0") {
+    $idOut = Sh "/debug_ramdisk/su -c id"
+    if ($idOut -match "uid=0") { $Su = "/debug_ramdisk/su" }
+}
 if ($idOut -notmatch "uid=0") {
     throw "Root access (su) required. Output: $idOut"
 }
+Write-Host "su       : $Su" -ForegroundColor DarkGray
 
 $slot = Sh "getprop ro.boot.slot_suffix"
 if ($slot -notin @("_a", "_b")) {
@@ -222,6 +242,26 @@ switch -Wildcard ($abi) {
     "armeabi*" { $magiskLib = "lib/armeabi-v7a/libmagisk.so"; break }
     default { throw "Unsupported CPU ABI '$abi'; cannot embed Magisk CLI safely." }
 }
+$magiskAbiDir = ($magiskLib -replace '/[^/]+$', '')
+
+# Files Magisk normally keeps in /data/adb/magisk. A factory reset wipes that
+# directory, and `magisk --install-module` then refuses to run ("Incomplete
+# Magisk install") until the Magisk app is opened - which killed the jio-fixes
+# and MGM installs after a wipe. Bake them and let bootstrap.sh seed them.
+$MagiskEnvEntries = @(
+    @{ Name = "busybox";        Entry = "$magiskAbiDir/libbusybox.so" }
+    @{ Name = "magiskboot";     Entry = "$magiskAbiDir/libmagiskboot.so" }
+    @{ Name = "magiskpolicy";   Entry = "$magiskAbiDir/libmagiskpolicy.so" }
+    @{ Name = "magiskinit";     Entry = "$magiskAbiDir/libmagiskinit.so" }
+    @{ Name = "init-ld";        Entry = "$magiskAbiDir/libinit-ld.so" }
+    @{ Name = "util_functions.sh";   Entry = "assets/util_functions.sh" }
+    @{ Name = "module_installer.sh"; Entry = "assets/module_installer.sh" }
+    @{ Name = "app_functions.sh";    Entry = "assets/app_functions.sh" }
+    @{ Name = "boot_patch.sh";       Entry = "assets/boot_patch.sh" }
+    @{ Name = "uninstaller.sh";      Entry = "assets/uninstaller.sh" }
+    @{ Name = "addon.d.sh";          Entry = "assets/addon.d.sh" }
+    @{ Name = "main.jar";            Entry = "assets/main.jar" }
+)
 $magiskApk = Join-Path $RepoRoot "tools\Magisk-v31.1.apk"
 if (-not (Test-Path $magiskApk)) {
     $magiskApk = (Get-ChildItem (Join-Path $RepoRoot "tools") -Filter "Magisk*.apk" -ErrorAction SilentlyContinue |
@@ -258,6 +298,19 @@ try {
         $magiskOut = [System.IO.File]::Create((Join-Path $stage "magisk"))
         $magiskIn = $magiskEntry.Open()
         try { $magiskIn.CopyTo($magiskOut) } finally { $magiskIn.Dispose(); $magiskOut.Dispose() }
+
+        # /data/adb/magisk seed files (busybox, magiskboot, util_functions.sh, ...)
+        $envStage = Join-Path $stage "magisk-env"
+        New-Item -ItemType Directory -Force -Path $envStage | Out-Null
+        foreach ($e in $MagiskEnvEntries) {
+            $src = $apkZip.GetEntry($e.Entry)
+            if (-not $src) { throw "Magisk APK is missing $($e.Entry)." }
+            $destFile = Join-Path $envStage $e.Name
+            $outF = [System.IO.File]::Create($destFile)
+            $inF = $src.Open()
+            try { $inF.CopyTo($outF) } finally { $inF.Dispose(); $outF.Dispose() }
+            if ((Get-Item $destFile).Length -lt 64) { throw "Extracted $($e.Entry) is unexpectedly small." }
+        }
     } finally { $apkZip.Dispose() }
     if ((Get-Item (Join-Path $stage "magisk")).Length -lt 100KB) {
         throw "Extracted Magisk CLI is unexpectedly small; refusing to bake it."
@@ -293,7 +346,7 @@ try {
         $modSrc = Join-Path $RepoRoot "magisk-module"
         $modZip = Join-Path $stage "jio-fixes-slim.zip"
         $excludeDirs = @("fw_patches")
-        $excludeFiles = @("bootup.bmp", "CHANGELOG.md", "README.md", "system/media/bootanimation.zip")
+        $excludeFiles = @("bootup.bmp", "CHANGELOG.md", "README.md")
         if (-not $addTypeOk) { throw "System.IO.Compression.FileSystem unavailable; cannot build the module zip." }
         $zip = [System.IO.Compression.ZipFile]::Open($modZip, 'Create')
         try {
@@ -315,7 +368,7 @@ try {
         Write-Host ("apk      : {0} ({1:N0} bytes)" -f (Split-Path -Leaf $magiskApk), (Get-Item $magiskApk).Length) -ForegroundColor DarkGray
     }
 
-    $payloadBytes = (Get-ChildItem $stage -File | Measure-Object Length -Sum).Sum
+    $payloadBytes = (Get-ChildItem $stage -File -Recurse | Measure-Object Length -Sum).Sum
     Write-Host ("payload  : {0:N0} bytes total" -f $payloadBytes) -ForegroundColor DarkGray
     if ($payloadBytes -gt 40MB) {
         throw ("Payload is {0:N0} bytes; the boot partition only has ~45 MB of slack. Use -NoApk." -f $payloadBytes)
@@ -339,6 +392,7 @@ W=/data/local/tmp/bake_adb_work
 OUT=__OUT__
 PAY=__PAYLOAD__
 MB=/data/adb/magisk/magiskboot
+[ -x "$MB" ] || MB="$PAY/magisk-env/magiskboot"
 DEV=__DEV__
 EXPECTED=__EXPECTED__
 NEWSHA=__NEWSHA__
@@ -409,7 +463,7 @@ if [ "$MODE" = "revert" ]; then
     [ "$ANY" -eq 1 ] || fail "no payload entries found in the ramdisk - nothing to revert"
 else
     echo "Injecting payload entries ..."
-    "$MB" cpio ramdisk.cpio "mkdir 0750 overlay.d" "mkdir 0750 overlay.d/sbin" >/dev/null 2>&1 || true
+    "$MB" cpio ramdisk.cpio "mkdir 0750 overlay.d" "mkdir 0750 overlay.d/sbin" "mkdir 0750 overlay.d/sbin/magisk-env" >/dev/null 2>&1 || true
     while read -r M DEST SRC; do
         [ -n "$DEST" ] || continue
         [ -f "$SRC" ] || fail "payload file missing: $SRC"
@@ -473,6 +527,7 @@ echo "PREPARE_OK size=$SZ"
     Write-Host "`n[1/3] Pushing payload and preparing patched boot image..." -ForegroundColor Cyan
     Invoke-Adb ($targetArgs + @("shell", "rm", "-rf", $DevRoot)) -AllowFail | Out-Null
     Invoke-Adb ($targetArgs + @("shell", "mkdir", "-p", $DevRoot)) | Out-Null
+    Invoke-Adb ($targetArgs + @("shell", "mkdir", "-p", "$DevRoot/magisk-env")) -AllowFail | Out-Null
     if (-not $Revert) {
         foreach ($e in $Entries) {
             $src = Join-Path $stage $e.File
@@ -483,7 +538,7 @@ echo "PREPARE_OK size=$SZ"
     Invoke-Adb ($targetArgs + @("push", $tempSh, $DevScript)) | Out-Null
     Invoke-Adb ($targetArgs + @("shell", "chmod", "755", $DevScript)) | Out-Null
 
-    $out = Invoke-Adb ($targetArgs + @("shell", "su -M -c $DevScript")) -AllowFail
+    $out = Invoke-Adb ($targetArgs + @("shell", "$Su -M -c $DevScript")) -AllowFail
     ($out -split "`r?`n") | Where-Object { $_ } | ForEach-Object { Write-Host "  $_" }
     if ($out -notmatch "PREPARE_OK") {
         throw "Device prepare step failed. Boot partition was NOT touched."
@@ -534,7 +589,7 @@ echo "PREPARE_OK size=$SZ"
 
     # The partition must still hold exactly what was backed up. If anything
     # changed in between, stop: the rollback image would no longer be a rollback.
-    $devSha = (Sh "su -M -c 'sha256sum $bootDev'")
+    $devSha = (Sh "$Su -M -c 'sha256sum $bootDev'")
     $devSha = ($devSha -split '\s+')[0].ToUpper()
     if ($devSha -ne $preSha) {
         throw "boot$slot changed since the backup (device $devSha, backup $preSha). Nothing flashed. Re-run to rebuild from the current image."
@@ -546,7 +601,7 @@ echo "PREPARE_OK size=$SZ"
     Invoke-Adb ($targetArgs + @("push", $tempSh, $DevScript)) | Out-Null
     Invoke-Adb ($targetArgs + @("shell", "chmod", "755", $DevScript)) | Out-Null
 
-    $out = Invoke-Adb ($targetArgs + @("shell", "su -M -c '$DevScript flash'")) -AllowFail
+    $out = Invoke-Adb ($targetArgs + @("shell", "$Su -M -c '$DevScript flash'")) -AllowFail
     ($out -split "`r?`n") | Where-Object { $_ } | ForEach-Object { Write-Host "  $_" }
     if ($out -notmatch "FLASH_DONE" -or $out -match "FAIL:") {
         throw "Flash step reported a failure. Recover with the backup: $localPre"

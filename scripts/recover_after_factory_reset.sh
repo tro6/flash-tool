@@ -457,6 +457,17 @@ if pm list packages | grep -qx 'package:com.google.android.inputmethod.latin'; t
   ime set com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME || true
   settings put secure show_ime_with_hard_keyboard 1
 fi
+# Last line of defence: never hand the box back without a Home or a keyboard.
+if [ -z "$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1)" ]; then
+  for p in com.iwedia.ui.rjio.launcher.reliance com.jio.stb.launcher com.jio.launcher; do
+    pm enable --user 0 "$p" 2>/dev/null || true
+  done
+fi
+if [ -z "$(ime list -s 2>/dev/null | grep .)" ]; then
+  for c in $(ime list -a -s 2>/dev/null | tr -d '\r'); do
+    pm enable --user 0 "${c%%/*}" 2>/dev/null || true
+  done
+fi
 settings put global hdmi_control_enabled 1
 settings put global hdmi_control_auto_device_off_enabled 1
 settings put global hdmi_cec_volume_control_enabled 1

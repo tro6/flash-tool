@@ -116,6 +116,31 @@ fi
 # com.rjil.jiobtsetting = Jio's own Bluetooth settings UI (ATV Settings handles
 # BT pairing) and com.rjil.jiostbsetting = the Jio settings ContentProvider.
 # Both are debloated on this setup; ATV Settings does not use either of them.
+#
+# The stock launcher is deliberately NOT in this list: it is only retired by the
+# gated block after the loop, once ATV Launcher is installed AND is the active
+# Home. Disabling the only Home (e.g. before Wi-Fi has ever been configured, so
+# nothing could be installed) leaves the box on a black screen.
+# Same Home probe as the boot payload: `resolve-activity` returns the
+# highest-priority intent filter, not the activity the Home button opens. A Home
+# chosen with `cmd package set-home-activity` is stored in the
+# preferred-activities table, which resolve-activity ignores - on this firmware
+# the stock Jio launcher has priority=2 and ATV Launcher priority=0, so
+# resolve-activity kept answering "stock" and the stock launcher was never
+# retired even though ATV Launcher was the active Home.
+_home_pkg() {
+  _p=$(dumpsys package 2>/dev/null | tr -d '\r' \
+    | sed -n '/Preferred Activities User 0:/,/^[[:space:]]*$/p' \
+    | sed -n '/android\.intent\.action\.MAIN:/,/^[[:space:]]*$/p' \
+    | grep -oE '[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+/[a-zA-Z0-9_.$]+' \
+    | head -n 1 | cut -d/ -f1)
+  [ -n "$_p" ] || _p=$(cmd package resolve-activity --brief -a android.intent.action.MAIN \
+    -c android.intent.category.HOME 2>/dev/null | tr -d '\r' | tail -n 1 | cut -d/ -f1)
+  printf '%s\n' "$_p"
+}
+HOME_PKG=$(_home_pkg)
+IME_PKG=$(settings get secure default_input_method 2>/dev/null | tr -d '\r' | cut -d/ -f1)
+IME_LIST=$(ime list -s 2>/dev/null | tr -d '\r' | cut -d/ -f1 | sort -u)
 for pkg in \
   com.android.app.jio.voiceassist \
   com.jiostb.inactivitytimer \
@@ -162,7 +187,6 @@ for pkg in \
   com.rjil.podlogservice \
   com.aksys.jiogamepad \
   com.teamviewer.quicksupport.addon.jio_stb \
-  com.iwedia.ui.rjio.launcher.reliance \
   com.google.android.feedback \
   com.google.android.syncadapters.calendar \
   com.android.providers.calendar \
@@ -178,11 +202,56 @@ for pkg in \
   com.android.wallpaperbackup \
   com.android.htmlviewer
 do
+  # Never remove the Home the box is using, or its only/default keyboard.
+  [ "$pkg" = "$HOME_PKG" ] && continue
+  if printf '%s\n' "$IME_LIST" | grep -qx "$pkg"; then
+    [ "$pkg" = "$IME_PKG" ] && continue
+    [ "$(printf '%s\n' "$IME_LIST" | grep -c .)" -le 1 ] && continue
+  fi
   if pkg_in "$ALL_PKGS" "$pkg" && ! pkg_in "$DISABLED_PKGS" "$pkg"; then
     pm disable-user --user 0 "$pkg" 2>/dev/null || true
     am force-stop "$pkg" 2>/dev/null || true
   fi
 done
+
+# 9b. Retire the stock launcher/keyboard ONLY once the replacement is verified.
+#     Same rule as the boot payload: no usable Home or no keyboard is worse than
+#     a few Jio packages still enabled, so each swap is checked first.
+_ATV=ca.dstudio.atvlauncher.pro
+_GB=com.google.android.inputmethod.latin
+_NOW_HOME=$(_home_pkg)
+if [ "$_NOW_HOME" = "$_ATV" ]; then
+  for _l in com.iwedia.ui.rjio.launcher.reliance com.jio.stb.launcher com.jio.launcher; do
+    [ "$_l" = "$_NOW_HOME" ] && continue
+    pkg_in "$ALL_PKGS" "$_l" || continue
+    pkg_in "$DISABLED_PKGS" "$_l" && continue
+    pm disable-user --user 0 "$_l" 2>/dev/null || true
+  done
+fi
+
+_NOW_IME=$(settings get secure default_input_method 2>/dev/null | tr -d '\r' | cut -d/ -f1)
+if [ "$_NOW_IME" = "$_GB" ]; then
+  for _ime in $IME_LIST; do
+    [ "$_ime" = "$_GB" ] && continue
+    pkg_in "$ALL_PKGS" "$_ime" || continue
+    pkg_in "$DISABLED_PKGS" "$_ime" && continue
+    pm disable-user --user 0 "$_ime" 2>/dev/null || true
+  done
+fi
+
+# Same last line of defence as the payload: a boot must leave a Home and a
+# keyboard behind. If the swaps above broke either one, put it back.
+_NEW_HOME=$(_home_pkg)
+if [ -z "$_NEW_HOME" ]; then
+  for _p in "$HOME_PKG" com.iwedia.ui.rjio.launcher.reliance ca.dstudio.atvlauncher.pro; do
+    [ -n "$_p" ] && pkg_in "$ALL_PKGS" "$_p" && pm enable --user 0 "$_p" 2>/dev/null || true
+  done
+fi
+if [ -z "$(ime list -s 2>/dev/null | tr -d '\r' | grep .)" ]; then
+  for _p in $IME_PKG $IME_LIST com.google.android.inputmethod.latin; do
+    [ -n "$_p" ] && pkg_in "$ALL_PKGS" "$_p" && pm enable --user 0 "$_p" 2>/dev/null || true
+  done
+fi
 
 # 10. Keep packages current relies on enabled (preserved from jio-fixes-current)
 for pkg in \

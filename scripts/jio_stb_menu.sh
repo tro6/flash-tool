@@ -2521,6 +2521,25 @@ step_post_setup() {
 
     # 2. Debloat Jio Launcher + Jio bloatware right away (with progress bar)
     local p
+    # Never strip the only Home or the only keyboard: a box with no launcher
+    # boots to a black screen and a box with no IME cannot be typed into.
+    # Resolve both live and refuse to disable whatever currently provides them.
+    local home_pkg ime_pkg ime_list ime_n
+    home_pkg="$(adb_t shell "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME" 2>/dev/null | tr -d '\r' | tail -n 1 | cut -d/ -f1)"
+    ime_pkg="$(adb_t shell "settings get secure default_input_method" 2>/dev/null | tr -d '\r' | cut -d/ -f1)"
+    ime_list="$(adb_t shell "ime list -s" 2>/dev/null | tr -d '\r' | cut -d/ -f1 | sort -u | tr '\n' ' ')"
+    ime_n="$(printf '%s\n' "$ime_list" | tr ' ' '\n' | grep -c .)"
+    keep_home_ime() {
+        local kp="$1"
+        [ -n "$home_pkg" ] && [ "$kp" = "$home_pkg" ] && return 0
+        case " $ime_list " in
+            *" $kp "*) ;;
+            *) return 1 ;;
+        esac
+        [ "$kp" = "$ime_pkg" ] && return 0
+        [ "$ime_n" -le 1 ] && return 0
+        return 1
+    }
     if [ "$debloat_mode" = "skip" ]; then
         info "Skipping debloat."
     elif [ "$debloat_mode" = "pick" ]; then
@@ -2530,6 +2549,10 @@ step_post_setup() {
         for p in "${debloat_list[@]}"; do
             case "$(ask "  Disable $p? [y/N]: " 'N')" in
                 y|Y|yes|YES)
+                    if keep_home_ime "$p"; then
+                        warn "$p is the current Home/keyboard - keeping it."
+                        continue
+                    fi
                     adb_t shell "su $SU_ARGS 'pm disable-user --user 0 $p >/dev/null 2>&1 || true'" >/dev/null 2>&1
                     if pkg_disabled "$p"; then
                         disabled_count=$((disabled_count + 1))
@@ -2570,6 +2593,10 @@ step_post_setup() {
             if ! printf '%s\n' "$installed_all" | grep -qxF "package:$p"; then
                 absent_d=$((absent_d + 1))
                 progress_bar "$idx_d" "$total_d" "$p (not installed)"
+                continue
+            fi
+            if keep_home_ime "$p"; then
+                progress_bar "$idx_d" "$total_d" "$p (Home/keyboard in use)"
                 continue
             fi
             adb_t shell "su $SU_ARGS 'pm disable-user --user 0 $p >/dev/null 2>&1 || true'" >/dev/null 2>&1
